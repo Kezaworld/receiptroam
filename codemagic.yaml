@@ -176,7 +176,7 @@ workflows:
           grep -q "ReceiptRoamOCR" ios/App/App/capacitor.config.json || (echo "ERROR: ReceiptRoamOCR is NOT in capacitor.config.json packageClassList — JavaScript cannot reach the Swift bridge. The register step above must have failed." && exit 1)
           grep -q "ReceiptRoamStoreKit" ios/App/App/capacitor.config.json || (echo "ERROR: ReceiptRoamStoreKit is NOT in capacitor.config.json packageClassList — JavaScript cannot reach the Swift bridge. The register step above must have failed." && exit 1)
           grep -q "PRODUCT_BUNDLE_IDENTIFIER = com.receiptroam.app;" ios/App/App.xcodeproj/project.pbxproj || (echo "ERROR: bundle ID in project.pbxproj is not com.receiptroam.app." && exit 1)
-          grep -q "CURRENT_PROJECT_VERSION = 1;" ios/App/App.xcodeproj/project.pbxproj || (echo "ERROR: build number is not 1 — this is a fresh app, first upload must be build 1.0 (1)." && exit 1)
+          grep -q "CURRENT_PROJECT_VERSION = 2;" ios/App/App.xcodeproj/project.pbxproj || (echo "ERROR: build number is not 2 — build 1 was uploaded and rejected by Apple (ITMS-90683); this rebuild must be build 2." && exit 1)
           grep -q "SWIFT_VERSION = 5.9;" ios/App/App.xcodeproj/project.pbxproj || (echo "ERROR: SWIFT_VERSION is not 5.9 — StoreKit 2 async/await will not compile under Swift 5.0." && exit 1)
           grep -q "com.receiptroam.app.monthly" src/lib/storekit.ts || (echo "ERROR: monthly product ID missing from src/lib/storekit.ts." && exit 1)
           grep -q "com.receiptroam.app.yearly" src/lib/storekit.ts || (echo "ERROR: yearly product ID missing from src/lib/storekit.ts." && exit 1)
