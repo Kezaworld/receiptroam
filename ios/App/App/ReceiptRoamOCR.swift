@@ -83,10 +83,16 @@ public class ReceiptRoamOCR: CAPPlugin, CAPBridgedPlugin {
         }
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
-        request.automaticallyDetectsLanguage = true
+        // automaticallyDetectsLanguage needs iOS 16+; deployment target is
+        // iOS 15, so guard it and fall back to English on older devices.
+        if #available(iOS 16.0, *) {
+            request.automaticallyDetectsLanguage = true
+        } else {
+            request.recognitionLanguages = ["en-US"]
+        }
 
         // Respect the photo's orientation so sideways receipts still read.
-        let orientation = CGImagePropertyOrientation(uiImage.imageOrientation)
+        let orientation = CGImagePropertyOrientation(rawValue: uiImage.imageOrientation.rawValue)
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
         DispatchQueue.global(qos: .userInitiated).async {
             do {
