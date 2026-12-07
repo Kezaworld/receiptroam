@@ -45,5 +45,9 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>ReceiptRoam needs access to your camera so you can photograph receipts to scan and save them.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>ReceiptRoam needs access to your photo library so you can choose receipt photos to scan and save them.</string>
 </dict>
 </plist>
