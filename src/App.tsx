@@ -1,0 +1,686 @@
+// ReceiptRoam — one job per screen, big buttons, no settings maze.
+// Screens: Home, Scan (review + save), Receipt, Trips, Months, Search.
+// Membership lock screen carries the Privacy Policy + Terms of Use links
+// (Apple Guideline 3.1.2(c)) — built in from the start.
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
+import { Capacitor } from '@capacitor/core';
+import type { Receipt, ReceiptRoamData, Trip } from './lib/types';
+import { CATEGORIES, newId } from './lib/types';
+import { loadData, saveData, savePhoto, loadPhoto, deletePhoto } from './lib/store';
+import { recognizeReceipt, parseReceipt } from './lib/ocr';
+import { PRODUCT_IDS, PREMIUM_PRICES, purchase, restorePurchases, checkEntitlement } from './lib/storekit';
+import { exportCsv, exportAllZip, shareReceiptPhoto, printReceipt } from './lib/export';
+import './App.css';
+
+const PRIVACY_URL = 'https://kezaworld.github.io/receiptroam-pages/privacy.html';
+const TERMS_URL = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
+const SUPPORT_URL = 'https://kezaworld.github.io/receiptroam-pages/support.html';
+
+type Screen =
+  | { name: 'home' }
+  | { name: 'review'; draft: DraftReceipt }
+  | { name: 'receipt'; id: string }
+  | { name: 'trips' }
+  | { name: 'trip'; id: string }
+  | { name: 'months' }
+  | { name: 'month'; key: string }
+  | { name: 'search' };
+
+interface DraftReceipt {
+  merchant: string;
+  receiptNumber: string;
+  date: string;
+  time: string;
+  amount: string;
+  currency: string;
+  tax: string;
+  category: string;
+  purpose: string;
+  imageBase64: string | null;
+  manual: boolean;
+  ocrLines: string[];
+}
+
+function todayIso(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function monthKey(iso: string): string {
+  return iso.slice(0, 7); // YYYY-MM
+}
+
+function monthLabel(key: string): string {
+  const [y, m] = key.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
+function fmtMoney(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
+  } catch {
+    return `${currency} ${amount.toFixed(2)}`;
+  }
+}
+
+function totalsByCurrency(receipts: Receipt[]): [string, number][] {
+  const map = new Map<string, number>();
+  for (const r of receipts) map.set(r.currency, (map.get(r.currency) ?? 0) + r.amount);
+  return [...map.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+function autoTripFor(date: string, trips: Trip[]): string | null {
+  const t = trips.find((tr) => date >= tr.startDate && date <= tr.endDate);
+  return t ? t.id : null;
+}
+
+export default function App() {
+  const [data, setData] = useState<ReceiptRoamData>({ receipts: [], trips: [] });
+  const [screen, setScreen] = useState<Screen>({ name: 'home' });
+  const [entitled, setEntitled] = useState<boolean | null>(null);
+  const [notice, setNotice] = useState('');
+  const [undoReceipt, setUndoReceipt] = useState<Receipt | null>(null);
+  const undoTimer = useRef<number | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    loadData().then(setData);
+    checkEntitlement().then((e) => setEntitled(e.active)).catch(() => setEntitled(false));
+  }, []);
+
+  const update = (next: ReceiptRoamData) => {
+    setData(next);
+    void saveData(next);
+  };
+
+  const flash = (msg: string) => {
+    setNotice(msg);
+    window.setTimeout(() => setNotice(''), 3500);
+  };
+
+  // ---------- Scan ----------
+  const startScan = async (source: CameraSource) => {
+    try {
+      setBusy(true);
+      const photo = await Camera.getPhoto({
+        quality: 80,
+        allowEditing: false,
+        resultType: CameraResultType.Base64,
+        source,
+      });
+      const base64 = photo.base64String ?? null;
+      let lines: string[] = [];
+      if (base64) {
+        try {
+          lines = await recognizeReceipt(base64);
+        } catch {
+          lines = [];
+        }
+      }
+      const parsed = parseReceipt(lines);
+      setScreen({
+        name: 'review',
+        draft: {
+          merchant: parsed.merchant,
+          receiptNumber: parsed.receiptNumber,
+          date: parsed.date || todayIso(),
+          time: parsed.time,
+          amount: parsed.amount !== null ? String(parsed.amount) : '',
+          currency: parsed.currency,
+          tax: parsed.tax !== null ? String(parsed.tax) : '',
+          category: 'Other',
+          purpose: '',
+          imageBase64: base64,
+          manual: false,
+          ocrLines: lines,
+        },
+      });
+    } catch {
+      // user cancelled the camera — stay where we are
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startManual = () => {
+    setScreen({
+      name: 'review',
+      draft: {
+        merchant: '', receiptNumber: '', date: todayIso(), time: '', amount: '',
+        currency: 'USD', tax: '', category: 'Other', purpose: '',
+        imageBase64: null, manual: true, ocrLines: [],
+      },
+    });
+  };
+
+  // ---------- Save ----------
+  const saveDraft = async (draft: DraftReceipt, scanAnother: boolean) => {
+    const amount = parseFloat(draft.amount);
+    if (!draft.merchant.trim() || !Number.isFinite(amount)) {
+      flash('Please add the shop name and the amount.');
+      return;
+    }
+    const dupe = data.receipts.find(
+      (r) => r.merchant.trim().toLowerCase() === draft.merchant.trim().toLowerCase()
+        && Math.abs(r.amount - amount) < 0.005 && r.date === draft.date,
+    );
+    if (dupe && !window.confirm('This looks like a receipt you already saved (same shop, amount, and date). Save it anyway?')) {
+      return;
+    }
+    const id = newId();
+    let imagePath: string | null = null;
+    if (draft.imageBase64) {
+      imagePath = await savePhoto(id, draft.imageBase64);
+    }
+    const receipt: Receipt = {
+      id,
+      merchant: draft.merchant.trim(),
+      receiptNumber: draft.receiptNumber.trim(),
+      date: draft.date || todayIso(),
+      time: draft.time,
+      amount,
+      currency: draft.currency || 'USD',
+      tax: draft.tax.trim() === '' ? null : parseFloat(draft.tax),
+      category: draft.category,
+      purpose: draft.purpose.trim(),
+      tripId: autoTripFor(draft.date || todayIso(), data.trips),
+      imagePath,
+      manual: draft.manual,
+      createdAt: Date.now(),
+    };
+    update({ ...data, receipts: [receipt, ...data.receipts] });
+    flash('Receipt saved.');
+    if (scanAnother) {
+      void startScan(CameraSource.Camera);
+    } else {
+      setScreen({ name: 'receipt', id });
+    }
+  };
+
+  // ---------- Delete + undo ----------
+  const deleteReceipt = (r: Receipt) => {
+    update({ ...data, receipts: data.receipts.filter((x) => x.id !== r.id) });
+    setUndoReceipt(r);
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    undoTimer.current = window.setTimeout(() => {
+      if (r.imagePath) void deletePhoto(r.imagePath);
+      setUndoReceipt(null);
+    }, 6000);
+    setScreen({ name: 'home' });
+  };
+
+  const undoDelete = () => {
+    if (!undoReceipt) return;
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    update({ ...data, receipts: [undoReceipt, ...data.receipts] });
+    setUndoReceipt(null);
+  };
+
+  // ---------- Membership ----------
+  if (entitled === null) {
+    return <div className="app"><p className="center">Loading…</p></div>;
+  }
+  if (!entitled) {
+    return (
+      <div className="app">
+        <header className="brand"><h1>ReceiptRoam</h1><p>Scan it. Find it. Done.</p></header>
+        <section className="card">
+          <h2>ReceiptRoam membership</h2>
+          <p>ReceiptRoam is a membership app. Your first month is free for everyone. After that, membership is {PREMIUM_PRICES.monthly}, or {PREMIUM_PRICES.yearly}, to keep using ReceiptRoam. Nothing is free after the first month.</p>
+          <p>Tap a plan to start your free month. You can cancel anytime in your App Store account settings.</p>
+          <div className="row">
+            <button className="btn" onClick={async () => { if (await purchase(PRODUCT_IDS.monthly)) setEntitled(true); }}>Monthly — $4.99, first month free</button>
+            <button className="btn" onClick={async () => { if (await purchase(PRODUCT_IDS.yearly)) setEntitled(true); }}>Yearly — $49, first month free</button>
+            <button className="btn ghost" onClick={async () => { if (await restorePurchases()) setEntitled(true); else flash('No membership found to restore.'); }}>Restore purchases</button>
+          </div>
+          <p className="hint">Membership is billed through the App Store. Subscriptions renew automatically unless cancelled in your App Store account settings. If you already subscribed on another device, tap “Restore purchases.”</p>
+          <p className="hint"><a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a> · <a href={TERMS_URL} target="_blank" rel="noreferrer">Terms of Use (EULA)</a></p>
+          {notice && <p className="notice">{notice}</p>}
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <header className="brand">
+        <h1>ReceiptRoam</h1>
+        <p>Scan it. Find it. Done.</p>
+      </header>
+      {notice && <p className="notice">{notice}</p>}
+      {undoReceipt && (
+        <div className="undo-bar">
+          <span>Receipt deleted.</span>
+          <button className="btn small" onClick={undoDelete}>Undo</button>
+        </div>
+      )}
+
+      {screen.name === 'home' && (
+        <HomeScreen
+          data={data}
+          busy={busy}
+          onScan={() => void startScan(CameraSource.Camera)}
+          onUpload={() => void startScan(CameraSource.Photos)}
+          onManual={startManual}
+          onSearch={() => setScreen({ name: 'search' })}
+          onTrips={() => setScreen({ name: 'trips' })}
+          onMonths={() => setScreen({ name: 'months' })}
+          onOpen={(id) => setScreen({ name: 'receipt', id })}
+        />
+      )}
+      {screen.name === 'review' && (
+        <ReviewScreen
+          draft={screen.draft}
+          onSave={(d, another) => void saveDraft(d, another)}
+          onCancel={() => setScreen({ name: 'home' })}
+        />
+      )}
+      {screen.name === 'receipt' && (
+        <ReceiptScreen
+          receipt={data.receipts.find((r) => r.id === screen.id)}
+          trips={data.trips}
+          onBack={() => setScreen({ name: 'home' })}
+          onTripChange={(tripId) => {
+            update({ ...data, receipts: data.receipts.map((r) => (r.id === screen.id ? { ...r, tripId } : r)) });
+          }}
+          onDelete={deleteReceipt}
+          flash={flash}
+        />
+      )}
+      {screen.name === 'trips' && (
+        <TripsScreen
+          data={data}
+          onBack={() => setScreen({ name: 'home' })}
+          onOpen={(id) => setScreen({ name: 'trip', id })}
+          onCreate={(trip) => update({ ...data, trips: [trip, ...data.trips] })}
+        />
+      )}
+      {screen.name === 'trip' && (
+        <TripScreen
+          trip={data.trips.find((t) => t.id === screen.id)}
+          receipts={data.receipts.filter((r) => r.tripId === screen.id)}
+          trips={data.trips}
+          onBack={() => setScreen({ name: 'trips' })}
+          onOpen={(id) => setScreen({ name: 'receipt', id })}
+          flash={flash}
+        />
+      )}
+      {screen.name === 'months' && (
+        <MonthsScreen
+          data={data}
+          onBack={() => setScreen({ name: 'home' })}
+          onOpen={(key) => setScreen({ name: 'month', key })}
+        />
+      )}
+      {screen.name === 'month' && (
+        <MonthScreen
+          monthKey={screen.key}
+          receipts={data.receipts.filter((r) => monthKey(r.date) === screen.key)}
+          trips={data.trips}
+          onBack={() => setScreen({ name: 'months' })}
+          onOpen={(id) => setScreen({ name: 'receipt', id })}
+          flash={flash}
+        />
+      )}
+      {screen.name === 'search' && (
+        <SearchScreen
+          data={data}
+          onBack={() => setScreen({ name: 'home' })}
+          onOpen={(id) => setScreen({ name: 'receipt', id })}
+        />
+      )}
+
+      <footer className="foot">
+        <PremiumSection flash={flash} />
+        <section className="card">
+          <h2>Your data</h2>
+          <p>Your receipts live on this device only. Nothing is sent to a server by this app.</p>
+          <div className="row">
+            <button className="btn ghost" onClick={() => void exportAllZip(data.receipts, data.trips, 'all-receipts').then((n) => flash(`Download ready — ${n} photos included.`))}>Download all my receipts</button>
+            <button className="btn ghost" onClick={() => void exportCsv(data.receipts, data.trips, 'all-receipts')}>Send all to Excel</button>
+          </div>
+        </section>
+        <section className="card">
+          <h2>Help</h2>
+          <ul className="help">
+            <li>Tap Scan, take the photo, check what the app read, then tap Save.</li>
+            <li>Find any receipt by typing the shop name or the receipt number.</li>
+            <li>Create a trip once — receipts with dates inside the trip land in it by themselves.</li>
+            <li>Privacy policy: <a href={PRIVACY_URL} target="_blank" rel="noreferrer">ReceiptRoam Privacy Policy</a>. Terms of use: <a href={TERMS_URL} target="_blank" rel="noreferrer">Apple Standard EULA</a>. Support: <a href={SUPPORT_URL} target="_blank" rel="noreferrer">ReceiptRoam Support</a>.</li>
+          </ul>
+        </section>
+      </footer>
+    </div>
+  );
+}
+
+function PremiumSection({ flash }: { flash: (m: string) => void }) {
+  return (
+    <section className="card">
+      <h2>Premium</h2>
+      <p>First month free on both plans. Then {PREMIUM_PRICES.monthly}, or {PREMIUM_PRICES.yearly}. Cancel anytime.</p>
+      <div className="row">
+        <button className="btn ghost" onClick={async () => { if (await purchase(PRODUCT_IDS.monthly)) flash('Monthly plan active.'); }}>Monthly — $4.99</button>
+        <button className="btn ghost" onClick={async () => { if (await purchase(PRODUCT_IDS.yearly)) flash('Yearly plan active.'); }}>Yearly — $49</button>
+        <button className="btn ghost" onClick={async () => { if (await restorePurchases()) flash('Membership restored.'); else flash('No membership found to restore.'); }}>Restore purchases</button>
+      </div>
+      <p className="hint">Premium is billed through the App Store. Subscriptions renew automatically unless cancelled in your App Store account settings.</p>
+      <p className="hint"><a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a> · <a href={TERMS_URL} target="_blank" rel="noreferrer">Terms of Use (EULA)</a></p>
+    </section>
+  );
+}
+
+function ReceiptRow({ r, onOpen }: { r: Receipt; onOpen: (id: string) => void }) {
+  return (
+    <button className="receipt-row" onClick={() => onOpen(r.id)}>
+      <span className="rr-main">
+        <strong>{r.merchant || 'Receipt'}</strong>
+        <small>{r.date}{r.receiptNumber ? ` · No. ${r.receiptNumber}` : ''}{r.manual ? ' · manual' : ''}</small>
+      </span>
+      <span className="rr-amount">{fmtMoney(r.amount, r.currency)}</span>
+    </button>
+  );
+}
+
+function HomeScreen(props: {
+  data: ReceiptRoamData; busy: boolean;
+  onScan: () => void; onUpload: () => void; onManual: () => void;
+  onSearch: () => void; onTrips: () => void; onMonths: () => void;
+  onOpen: (id: string) => void;
+}) {
+  const thisMonth = monthKey(todayIso());
+  const monthReceipts = props.data.receipts.filter((r) => monthKey(r.date) === thisMonth);
+  const totals = totalsByCurrency(monthReceipts);
+  const recent = props.data.receipts.slice(0, 5);
+  return (
+    <main>
+      <button className="search-box" onClick={props.onSearch}>Receipt number or shop name</button>
+      <button className="btn big" onClick={props.onScan} disabled={props.busy}>{props.busy ? 'Opening camera…' : 'Scan a receipt'}</button>
+      <div className="row">
+        <button className="btn ghost" onClick={props.onUpload}>Upload a photo</button>
+        <button className="btn ghost" onClick={props.onManual}>Type it in</button>
+      </div>
+      <section className="card">
+        <h2>This month</h2>
+        {totals.length === 0 ? <p>No receipts yet this month.</p> : totals.map(([cur, total]) => (
+          <p key={cur} className="total">{fmtMoney(total, cur)}</p>
+        ))}
+        <p className="hint">{monthReceipts.length} receipt{monthReceipts.length === 1 ? '' : 's'} in {monthLabel(thisMonth)}</p>
+      </section>
+      <div className="row">
+        <button className="btn" onClick={props.onTrips}>Trips</button>
+        <button className="btn" onClick={props.onMonths}>Months</button>
+      </div>
+      {recent.length > 0 && (
+        <section className="card">
+          <h2>Latest receipts</h2>
+          {recent.map((r) => <ReceiptRow key={r.id} r={r} onOpen={props.onOpen} />)}
+        </section>
+      )}
+    </main>
+  );
+}
+
+function ReviewScreen(props: {
+  draft: DraftReceipt;
+  onSave: (d: DraftReceipt, scanAnother: boolean) => void;
+  onCancel: () => void;
+}) {
+  const [d, setD] = useState<DraftReceipt>(props.draft);
+  const set = (patch: Partial<DraftReceipt>) => setD((prev) => ({ ...prev, ...patch }));
+  return (
+    <main>
+      <section className="card">
+        <h2>{d.manual ? 'Type in a receipt' : 'Check what we read'}</h2>
+        {d.imageBase64 && <img className="receipt-photo" src={`data:image/jpeg;base64,${d.imageBase64}`} alt="Receipt" />}
+        {!d.manual && d.ocrLines.length === 0 && (
+          <p className="hint">We could not read this one automatically. The photo is saved — just type the few fields below.</p>
+        )}
+        <label>Shop name<input value={d.merchant} onChange={(e) => set({ merchant: e.target.value })} /></label>
+        <label>Receipt number<input value={d.receiptNumber} onChange={(e) => set({ receiptNumber: e.target.value })} /></label>
+        <div className="row">
+          <label>Date<input type="date" value={d.date} onChange={(e) => set({ date: e.target.value })} /></label>
+          <label>Time<input type="time" value={d.time} onChange={(e) => set({ time: e.target.value })} /></label>
+        </div>
+        <div className="row">
+          <label>Amount<input inputMode="decimal" value={d.amount} onChange={(e) => set({ amount: e.target.value })} /></label>
+          <label>Currency<input value={d.currency} onChange={(e) => set({ currency: e.target.value.toUpperCase() })} /></label>
+        </div>
+        <div className="row">
+          <label>Tax<input inputMode="decimal" value={d.tax} onChange={(e) => set({ tax: e.target.value })} /></label>
+          <label>Category
+            <select value={d.category} onChange={(e) => set({ category: e.target.value })}>
+              {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+        </div>
+        <label>What was this for? (for work receipts)<input value={d.purpose} onChange={(e) => set({ purpose: e.target.value })} /></label>
+        <div className="row">
+          <button className="btn" onClick={() => props.onSave(d, false)}>Save</button>
+          {!d.manual && <button className="btn ghost" onClick={() => props.onSave(d, true)}>Save + scan another</button>}
+          <button className="btn ghost" onClick={props.onCancel}>Cancel</button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function ReceiptScreen(props: {
+  receipt: Receipt | undefined;
+  trips: Trip[];
+  onBack: () => void;
+  onTripChange: (tripId: string | null) => void;
+  onDelete: (r: Receipt) => void;
+  flash: (m: string) => void;
+}) {
+  const r = props.receipt;
+  const [photo, setPhoto] = useState<string | null>(null);
+  useEffect(() => {
+    if (r?.imagePath) void loadPhoto(r.imagePath).then(setPhoto);
+  }, [r?.imagePath]);
+  if (!r) {
+    return <main><section className="card"><p>This receipt is gone.</p><button className="btn" onClick={props.onBack}>Back</button></section></main>;
+  }
+  return (
+    <main>
+      <section className="card">
+        <button className="btn ghost small" onClick={props.onBack}>← Back</button>
+        {photo && <img className="receipt-photo" src={photo} alt="Receipt" />}
+        <h2>{r.merchant}</h2>
+        <p className="total">{fmtMoney(r.amount, r.currency)}</p>
+        <dl className="details">
+          <div><dt>Date</dt><dd>{r.date}{r.time ? ` · ${r.time}` : ''}</dd></div>
+          {r.receiptNumber && <div><dt>Receipt number</dt><dd>{r.receiptNumber}</dd></div>}
+          {r.tax !== null && <div><dt>Tax</dt><dd>{fmtMoney(r.tax, r.currency)}</dd></div>}
+          <div><dt>Category</dt><dd>{r.category}</dd></div>
+          {r.purpose && <div><dt>What was this for?</dt><dd>{r.purpose}</dd></div>}
+          {r.manual && <div><dt>Entry</dt><dd>Typed in by hand (no photo)</dd></div>}
+        </dl>
+        <label>Trip
+          <select value={r.tripId ?? ''} onChange={(e) => props.onTripChange(e.target.value || null)}>
+            <option value="">No trip</option>
+            {props.trips.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </label>
+        <div className="row">
+          <button className="btn" onClick={() => void shareReceiptPhoto(r).then((ok) => { if (!ok) props.flash('No photo to download for this receipt.'); })}>Download</button>
+          <button className="btn ghost" onClick={() => void printReceipt(r).then((ok) => { if (!ok) props.flash('No photo to print for this receipt.'); })}>Print</button>
+          <button className="btn danger" onClick={() => props.onDelete(r)}>Delete</button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function TripsScreen(props: {
+  data: ReceiptRoamData;
+  onBack: () => void;
+  onOpen: (id: string) => void;
+  onCreate: (trip: Trip) => void;
+}) {
+  const [name, setName] = useState('');
+  const [start, setStart] = useState(todayIso());
+  const [end, setEnd] = useState(todayIso());
+  const [kind, setKind] = useState<'leisure' | 'business'>('leisure');
+  return (
+    <main>
+      <section className="card">
+        <button className="btn ghost small" onClick={props.onBack}>← Back</button>
+        <h2>Trips</h2>
+        {props.data.trips.length === 0 && <p>No trips yet. Create one below — receipts with dates inside the trip land in it by themselves.</p>}
+        {props.data.trips.map((t) => {
+          const rs = props.data.receipts.filter((r) => r.tripId === t.id);
+          const totals = totalsByCurrency(rs);
+          return (
+            <button key={t.id} className="receipt-row" onClick={() => props.onOpen(t.id)}>
+              <span className="rr-main"><strong>{t.name}</strong><small>{t.startDate} → {t.endDate} · {t.kind === 'business' ? 'Business' : 'Leisure'} · {rs.length} receipts</small></span>
+              <span className="rr-amount">{totals.map(([c, v]) => fmtMoney(v, c)).join(' · ')}</span>
+            </button>
+          );
+        })}
+      </section>
+      <section className="card">
+        <h2>New trip</h2>
+        <label>Trip name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Hawaii with family" /></label>
+        <div className="row">
+          <label>First day<input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label>
+          <label>Last day<input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+        </div>
+        <label>Kind
+          <select value={kind} onChange={(e) => setKind(e.target.value as 'leisure' | 'business')}>
+            <option value="leisure">Leisure</option>
+            <option value="business">Business</option>
+          </select>
+        </label>
+        <button className="btn" onClick={() => {
+          if (!name.trim()) return;
+          props.onCreate({ id: newId(), name: name.trim(), startDate: start, endDate: end, kind, createdAt: Date.now() });
+          setName('');
+        }}>Create trip</button>
+      </section>
+    </main>
+  );
+}
+
+function TripScreen(props: {
+  trip: Trip | undefined;
+  receipts: Receipt[];
+  trips: Trip[];
+  onBack: () => void;
+  onOpen: (id: string) => void;
+  flash: (m: string) => void;
+}) {
+  const t = props.trip;
+  if (!t) return <main><section className="card"><p>This trip is gone.</p><button className="btn" onClick={props.onBack}>Back</button></section></main>;
+  const sorted = [...props.receipts].sort((a, b) => a.date.localeCompare(b.date));
+  const totals = totalsByCurrency(sorted);
+  return (
+    <main>
+      <section className="card">
+        <button className="btn ghost small" onClick={props.onBack}>← Trips</button>
+        <h2>{t.name}</h2>
+        <p className="hint">{t.startDate} → {t.endDate} · {t.kind === 'business' ? 'Business' : 'Leisure'}</p>
+        {totals.map(([c, v]) => <p key={c} className="total">{fmtMoney(v, c)}</p>)}
+        <div className="row">
+          <button className="btn" onClick={() => void exportCsv(sorted, props.trips, t.name.replace(/\s+/g, '-'))}>Send to Excel</button>
+          <button className="btn ghost" onClick={() => void exportAllZip(sorted, props.trips, t.name.replace(/\s+/g, '-')).then((n) => props.flash(`Download ready — ${n} photos included.`))}>Download all</button>
+        </div>
+        {sorted.length === 0 ? <p>No receipts in this trip yet.</p> : sorted.map((r) => <ReceiptRow key={r.id} r={r} onOpen={props.onOpen} />)}
+      </section>
+    </main>
+  );
+}
+
+function MonthsScreen(props: {
+  data: ReceiptRoamData;
+  onBack: () => void;
+  onOpen: (key: string) => void;
+}) {
+  const months = useMemo(() => {
+    const map = new Map<string, Receipt[]>();
+    for (const r of props.data.receipts) {
+      const k = monthKey(r.date);
+      map.set(k, [...(map.get(k) ?? []), r]);
+    }
+    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  }, [props.data]);
+  return (
+    <main>
+      <section className="card">
+        <button className="btn ghost small" onClick={props.onBack}>← Back</button>
+        <h2>Months</h2>
+        {months.length === 0 && <p>No receipts yet.</p>}
+        {months.map(([key, rs]) => (
+          <button key={key} className="receipt-row" onClick={() => props.onOpen(key)}>
+            <span className="rr-main"><strong>{monthLabel(key)}</strong><small>{rs.length} receipts</small></span>
+            <span className="rr-amount">{totalsByCurrency(rs).map(([c, v]) => fmtMoney(v, c)).join(' · ')}</span>
+          </button>
+        ))}
+      </section>
+    </main>
+  );
+}
+
+function MonthScreen(props: {
+  monthKey: string;
+  receipts: Receipt[];
+  trips: Trip[];
+  onBack: () => void;
+  onOpen: (id: string) => void;
+  flash: (m: string) => void;
+}) {
+  const sorted = [...props.receipts].sort((a, b) => a.date.localeCompare(b.date));
+  const totals = totalsByCurrency(sorted);
+  return (
+    <main>
+      <section className="card">
+        <button className="btn ghost small" onClick={props.onBack}>← Months</button>
+        <h2>{monthLabel(props.monthKey)}</h2>
+        {totals.map(([c, v]) => <p key={c} className="total">{fmtMoney(v, c)}</p>)}
+        <div className="row">
+          <button className="btn" onClick={() => void exportCsv(sorted, props.trips, props.monthKey)}>Send to Excel</button>
+          <button className="btn ghost" onClick={() => void exportAllZip(sorted, props.trips, props.monthKey).then((n) => props.flash(`Download ready — ${n} photos included.`))}>Download all</button>
+        </div>
+        {sorted.map((r) => <ReceiptRow key={r.id} r={r} onOpen={props.onOpen} />)}
+      </section>
+    </main>
+  );
+}
+
+function SearchScreen(props: {
+  data: ReceiptRoamData;
+  onBack: () => void;
+  onOpen: (id: string) => void;
+}) {
+  const [q, setQ] = useState('');
+  const [minAmount, setMinAmount] = useState('');
+  const [month, setMonth] = useState('');
+  const results = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const min = parseFloat(minAmount);
+    return props.data.receipts.filter((r) => {
+      if (needle && !r.merchant.toLowerCase().includes(needle) && !r.receiptNumber.toLowerCase().includes(needle)) return false;
+      if (Number.isFinite(min) && r.amount < min) return false;
+      if (month && monthKey(r.date) !== month) return false;
+      return true;
+    });
+  }, [props.data, q, minAmount, month]);
+  return (
+    <main>
+      <section className="card">
+        <button className="btn ghost small" onClick={props.onBack}>← Back</button>
+        <h2>Find a receipt</h2>
+        <label>Receipt number or shop name<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Starbucks or 884120" autoFocus /></label>
+        <div className="row">
+          <label>Amount over<input inputMode="decimal" value={minAmount} onChange={(e) => setMinAmount(e.target.value)} /></label>
+          <label>Month<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+        </div>
+        <p className="hint">{results.length} found</p>
+        {results.map((r) => <ReceiptRow key={r.id} r={r} onOpen={props.onOpen} />)}
+      </section>
+    </main>
+  );
+}
