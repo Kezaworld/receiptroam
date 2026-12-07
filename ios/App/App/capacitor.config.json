@@ -1,0 +1,17 @@
+{
+	"appId": "com.receiptroam.app",
+	"appName": "ReceiptRoam",
+	"webDir": "dist",
+	"backgroundColor": "#FAF6F0",
+	"ios": {
+		"contentInset": "automatic"
+	},
+	"packageClassList": [
+		"PreferencesPlugin",
+		"CameraPlugin",
+		"FilesystemPlugin",
+		"SharePlugin",
+		"ReceiptRoamOCR",
+		"ReceiptRoamStoreKit"
+	]
+}
