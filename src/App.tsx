@@ -138,8 +138,18 @@ export default function App() {
           ocrLines: lines,
         },
       });
-    } catch {
-      // user cancelled the camera — stay where we are
+    } catch (e) {
+      // Stay quiet only when the user cancelled. Surface real failures
+      // (missing permission, plugin/config errors) instead of making the
+      // Scan button look like it does nothing.
+      const msg = e instanceof Error ? e.message
+        : typeof (e as { message?: unknown })?.message === 'string'
+          ? (e as { message: string }).message : '';
+      if (!/cancel/i.test(msg)) {
+        flash(/permission|denied|access/i.test(msg)
+          ? 'Camera or photo access is off. Turn it on in Settings, then try again.'
+          : 'The camera could not open. Please try again.');
+      }
     } finally {
       setBusy(false);
     }

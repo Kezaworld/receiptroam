@@ -176,7 +176,7 @@ workflows:
           grep -q "ReceiptRoamOCR" ios/App/App/capacitor.config.json || (echo "ERROR: ReceiptRoamOCR is NOT in capacitor.config.json packageClassList — JavaScript cannot reach the Swift bridge. The register step above must have failed." && exit 1)
           grep -q "ReceiptRoamStoreKit" ios/App/App/capacitor.config.json || (echo "ERROR: ReceiptRoamStoreKit is NOT in capacitor.config.json packageClassList — JavaScript cannot reach the Swift bridge. The register step above must have failed." && exit 1)
           grep -q "PRODUCT_BUNDLE_IDENTIFIER = com.receiptroam.app;" ios/App/App.xcodeproj/project.pbxproj || (echo "ERROR: bundle ID in project.pbxproj is not com.receiptroam.app." && exit 1)
-          grep -q "CURRENT_PROJECT_VERSION = 2;" ios/App/App.xcodeproj/project.pbxproj || (echo "ERROR: build number is not 2 — build 1 was uploaded and rejected by Apple (ITMS-90683); this rebuild must be build 2." && exit 1)
+          grep -q "CURRENT_PROJECT_VERSION = 3;" ios/App/App.xcodeproj/project.pbxproj || (echo "ERROR: build number is not 3 — build 2 was uploaded to TestFlight; this scan-fix rebuild must be build 3." && exit 1)
           grep -q "SWIFT_VERSION = 5.9;" ios/App/App.xcodeproj/project.pbxproj || (echo "ERROR: SWIFT_VERSION is not 5.9 — StoreKit 2 async/await will not compile under Swift 5.0." && exit 1)
           grep -q "com.receiptroam.app.monthly" src/lib/storekit.ts || (echo "ERROR: monthly product ID missing from src/lib/storekit.ts." && exit 1)
           grep -q "com.receiptroam.app.yearly" src/lib/storekit.ts || (echo "ERROR: yearly product ID missing from src/lib/storekit.ts." && exit 1)
@@ -187,7 +187,7 @@ workflows:
           ICON_W=$(sips -g pixelWidth ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png | awk '/pixelWidth/{print $2}')
           ICON_H=$(sips -g pixelHeight ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png | awk '/pixelHeight/{print $2}')
           [ "$ICON_W" = "1024" ] && [ "$ICON_H" = "1024" ] || (echo "ERROR: app icon is not 1024x1024 (got ${ICON_W}x${ICON_H})." && exit 1)
-          echo "Native wiring OK: both Swift bridges in Xcode target and registered, bundle ID com.receiptroam.app, build 1, Swift 5.9, icon 1024x1024."
+          echo "Native wiring OK: both Swift bridges in Xcode target and registered, bundle ID com.receiptroam.app, build 3, Swift 5.9, icon 1024x1024."
       # METHOD A (Code Signing Identities): Codemagic fetches the
       # uploaded/generated certificate + profile automatically from
       # environment.ios_signing above. No keychain/fetch CLI scripts.

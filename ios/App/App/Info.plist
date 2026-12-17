@@ -49,5 +49,7 @@
 	<string>ReceiptRoam needs access to your camera so you can photograph receipts to scan and save them.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>ReceiptRoam needs access to your photo library so you can choose receipt photos to scan and save them.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>ReceiptRoam may save receipt photos you take to your photo library.</string>
 </dict>
 </plist>

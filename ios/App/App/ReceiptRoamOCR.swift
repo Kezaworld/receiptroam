@@ -92,7 +92,20 @@ public class ReceiptRoamOCR: CAPPlugin, CAPBridgedPlugin {
         }
 
         // Respect the photo's orientation so sideways receipts still read.
-        let orientation = CGImagePropertyOrientation(rawValue: UInt32(uiImage.imageOrientation.rawValue)) ?? .up
+        // NOTE: UIImage.Orientation and CGImagePropertyOrientation use
+        // DIFFERENT raw values, so map case by case — never rawValue.
+        let orientation: CGImagePropertyOrientation
+        switch uiImage.imageOrientation {
+        case .up: orientation = .up
+        case .down: orientation = .down
+        case .left: orientation = .left
+        case .right: orientation = .right
+        case .upMirrored: orientation = .upMirrored
+        case .downMirrored: orientation = .downMirrored
+        case .leftMirrored: orientation = .leftMirrored
+        case .rightMirrored: orientation = .rightMirrored
+        @unknown default: orientation = .up
+        }
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
         DispatchQueue.global(qos: .userInitiated).async {
             do {
