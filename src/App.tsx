@@ -96,9 +96,9 @@ export default function App() {
     void saveData(next);
   };
 
-  const flash = (msg: string) => {
+  const flash = (msg: string, ms = 3500) => {
     setNotice(msg);
-    window.setTimeout(() => setNotice(''), 3500);
+    window.setTimeout(() => setNotice(''), ms);
   };
 
   // ---------- Scan ----------
@@ -106,7 +106,7 @@ export default function App() {
     try {
       setBusy(true);
       const photo = await Camera.getPhoto({
-        quality: 80,
+        quality: 90,
         allowEditing: false,
         resultType: CameraResultType.Base64,
         source,
@@ -116,9 +116,15 @@ export default function App() {
       if (base64) {
         try {
           lines = await recognizeReceipt(base64);
-        } catch {
+        } catch (err) {
+          // Never fail silently: log it and tell the user below.
+          console.error('ReceiptRoam OCR failed:', err);
           lines = [];
         }
+      }
+      console.log(`ReceiptRoam OCR lines: ${lines.length}`);
+      if (lines.length === 0) {
+        flash("I couldn't read that receipt — check the light and try again, or type it in.", 8000);
       }
       const parsed = parseReceipt(lines);
       setScreen({
