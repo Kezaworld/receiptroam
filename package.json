@@ -24,7 +24,8 @@
     "build": "tsc -b && vite build",
     "cap:sync": "npx cap sync ios",
     "dev": "vite",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node tests/ocr-parser.test.mjs"
   },
   "type": "module",
   "version": "1.0.0"
