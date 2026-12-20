@@ -1,0 +1,289 @@
+// Pure receipt-text parser (no Capacitor imports, so it can be unit-tested
+// in Node: tests/ocr-parser.test.mjs).
+//
+// Dec 19, 2026 fix (Abra's Wendy's receipt, Build 4): the receipt prints
+// "Total Items 2" above "Tax" / "PUW Total", with the money in a separate
+// right-hand column, so Vision returns labels and amounts as separate
+// lines. The old parser matched "Total" in "Total Items 2" and filled
+// Amount = 2, and never found the tax because "Tax" had no number on its
+// own line. Rules now:
+//   - "Total Items/Qty/Count/Savings/..." is NOT a money total.
+//   - A label with no money on its line looks at neighbouring lines
+//     (the right-hand column) for a standalone decimal amount.
+//   - Amount prefers a real Total/Amount Due line, then the arithmetic
+//     check subtotal + tax = total, then the largest decimal amount.
+//   - Tax parses its label line or neighbour, skips percentages, and can
+//     be derived as total - subtotal.
+//   - Dates far from today (OCR year misreads like 2006 for 2026) are
+//     repaired when a one-digit fix lands near today, else dropped so
+//     the app falls back to today's date instead of storing 2006.
+
+export interface ParsedReceipt {
+  merchant: string;
+  receiptNumber: string;
+  date: string;      // YYYY-MM-DD or ''
+  time: string;      // HH:MM or ''
+  amount: number | null;
+  currency: string;  // USD default
+  tax: number | null;
+}
+
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  $: 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR',
+};
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+// Decimal money tokens on a line, e.g. "10.20", "$1,234.56", "0.82".
+// Percentages ("8.75%") and per-unit prices ("@4.69") are excluded by
+// the caller via line checks; here we just return the numbers in order.
+function moneyTokens(line: string): number[] {
+  const cleaned = line.replace(/,/g, '').replace(/(\d)\s*\.\s*(\d{2})\b/g, '$1.$2');
+  const out: number[] = [];
+  const re = /-?\d+\.\d{2}\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(cleaned)) !== null) {
+    // Skip percentages: number immediately followed by %.
+    if (cleaned[m.index + m[0].length] === '%') continue;
+    const n = parseFloat(m[0]);
+    if (Number.isFinite(n)) out.push(n);
+  }
+  return out;
+}
+
+// A line that is only a money amount (the right-hand column Vision split
+// off), e.g. "10.20", "$10.20", "0.82".
+function standaloneMoney(line: string): number | null {
+  const t = line.trim().replace(/^[$€£¥₹]\s*/, '');
+  if (!/^-?\d{1,3}(?:,\d{3})*\.\d{2}$/.test(t) && !/^-?\d+\.\d{2}$/.test(t)) return null;
+  const n = parseFloat(t.replace(/,/g, ''));
+  return Number.isFinite(n) ? n : null;
+}
+
+// Money for a label at lines[i]: same line first (last token wins, so
+// "Tax 8.75% 0.82" -> 0.82), then neighbouring standalone-money lines
+// (right column), nearest first, preferring the line below the label.
+function moneyNearLabel(lines: string[], i: number): number | null {
+  const same = moneyTokens(lines[i]).filter((n) => n >= 0);
+  if (same.length > 0) return same[same.length - 1];
+  for (const d of [1, -1, 2, -2]) {
+    const j = i + d;
+    if (j < 0 || j >= lines.length) continue;
+    const n = standaloneMoney(lines[j]);
+    if (n !== null && n >= 0) return n;
+  }
+  return null;
+}
+
+const NON_MONEY_TOTAL =
+  /\btotal\s*(items?|qty|quantity|count|savings?|discounts?|points?|rewards?|weight|pieces?|units?)\b/i;
+const SUBTOTAL_LABEL = /\bsub\s*-?\s*total\b/i;
+const TOTAL_LABEL =
+  /\b(grand\s+total|total\s+due|amount\s+due|balance\s+due|total\s+amount|amount\s+paid|total\s+paid|to\s+pay|please\s+pay|puw\s+total|total)\b/i;
+const TAX_LABEL = /\b(sales\s+tax|tax|vat|gst|hst)\b/i;
+// Lines whose decimal numbers are never the amount paid.
+const AMOUNT_EXCLUDE_LINE =
+  /\b(change|cash|tender(ed)?|savings?|discount|coupon|points?|balance\s+remaining|auth|site|store|phone|tel)\b/i;
+
+function labelledMoney(
+  lines: string[],
+  label: RegExp,
+  exclude?: RegExp,
+): number | null {
+  for (let i = 0; i < lines.length; i++) {
+    if (!label.test(lines[i])) continue;
+    if (exclude && exclude.test(lines[i])) continue;
+    if (NON_MONEY_TOTAL.test(lines[i])) continue;
+    const n = moneyNearLabel(lines, i);
+    if (n !== null && n > 0) return n;
+  }
+  return null;
+}
+
+function allDecimalAmounts(lines: string[]): { value: number; line: number }[] {
+  const out: { value: number; line: number }[] = [];
+  lines.forEach((line, i) => {
+    if (AMOUNT_EXCLUDE_LINE.test(line)) return;
+    if (/@\s*\d/.test(line)) return; // per-unit price line
+    for (const n of moneyTokens(line)) {
+      if (n > 0) out.push({ value: n, line: i });
+    }
+  });
+  return out;
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function findAmountAndTax(lines: string[]): { amount: number | null; tax: number | null } {
+  const subtotal = labelledMoney(lines, SUBTOTAL_LABEL);
+  let tax = labelledMoney(lines, TAX_LABEL, SUBTOTAL_LABEL);
+  let amount = labelledMoney(lines, TOTAL_LABEL, SUBTOTAL_LABEL);
+
+  const decimals = allDecimalAmounts(lines);
+  const values = [...new Set(decimals.map((d) => round2(d.value)))];
+
+  // Arithmetic cross-check: subtotal + tax = total. Prefer a triple whose
+  // total is the largest decimal on the receipt (Wendy's: 9.38 + 0.82 =
+  // 10.20), which also rescues split-column receipts with no usable label.
+  // It also overrides a labelled amount that is really just the subtotal
+  // part (grouped-column reading order can put 9.38 right after "Total").
+  {
+    const sorted = [...values].sort((a, b) => b - a);
+    outer: for (const total of sorted) {
+      for (const a of values) {
+        if (a >= total) continue;
+        const b = round2(total - a);
+        if (b > 0 && values.includes(b) && a !== b) {
+          // Smaller part is the tax when it is much smaller than the rest.
+          const taxPart = Math.min(a, b);
+          const subPart = Math.max(a, b);
+          if (taxPart <= subPart * 0.35) {
+            if (amount === null || amount === subPart || amount === taxPart) {
+              amount = total;
+              if (tax === null || tax === subPart) tax = taxPart;
+            } else if (tax === null && amount === total) {
+              tax = taxPart;
+            }
+            break outer;
+          }
+        }
+      }
+    }
+  }
+
+  // Derive tax from a labelled total and subtotal.
+  if (tax === null && amount !== null && subtotal !== null && amount > subtotal) {
+    tax = round2(amount - subtotal);
+  }
+  // Derive amount from subtotal + tax when no total was readable.
+  if (amount === null && subtotal !== null && tax !== null) {
+    amount = round2(subtotal + tax);
+  }
+  // Last resort: largest decimal amount (never a bare quantity like "2").
+  if (amount === null && values.length > 0) {
+    amount = Math.max(...values);
+  }
+  // A tax larger than the amount paid is a misread; drop it.
+  if (tax !== null && amount !== null && tax >= amount) tax = null;
+  return { amount, tax };
+}
+
+function saneYear(year: number, now: Date): number | null {
+  const current = now.getFullYear();
+  if (year >= current - 2 && year <= current + 1) return year;
+  // OCR one-digit year misreads: 2006 -> 2026, 2028 -> 2026, 7026 -> 2026.
+  const s = String(year).padStart(4, '0');
+  const candidates = new Set<number>();
+  for (let i = 0; i < 4; i++) {
+    for (let d = 0; d <= 9; d++) {
+      candidates.add(parseInt(s.slice(0, i) + d + s.slice(i + 1), 10));
+    }
+  }
+  const near = [...candidates]
+    .filter((y) => y >= current - 2 && y <= current + 1)
+    .sort((a, b) => Math.abs(a - current) - Math.abs(b - current));
+  return near.length > 0 ? near[0] : null;
+}
+
+function makeDate(year: number, month: number, day: number, now: Date): string {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+  const y = saneYear(year, now);
+  if (y === null) return '';
+  return `${y}-${pad(month)}-${pad(day)}`;
+}
+
+function findDate(text: string, now: Date): string {
+  // YYYY-MM-DD / YYYY/MM/DD
+  let m = text.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
+  if (m) return makeDate(+m[1], +m[2], +m[3], now);
+  // MM/DD/YYYY or MM-DD-YYYY (US first; if first part > 12, treat as DD/MM)
+  m = text.match(/\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2})\b/);
+  if (m) {
+    let a = +m[1], b = +m[2];
+    if (a > 12 && b <= 12) [a, b] = [b, a];
+    return makeDate(+m[3], a, b, now);
+  }
+  // MM/DD/YY (two-digit year; still sanity-checked, so 12/19/06 -> 2026)
+  m = text.match(/\b(\d{1,2})[-/](\d{1,2})[-/](\d{2})\b/);
+  if (m) {
+    let a = +m[1], b = +m[2];
+    if (a > 12 && b <= 12) [a, b] = [b, a];
+    return makeDate(2000 + +m[3], a, b, now);
+  }
+  // DD Mon YYYY / Mon DD, YYYY
+  const months: Record<string, number> = {
+    jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+    jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+  };
+  m = text.match(/\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(20\d{2})\b/i);
+  if (m) return makeDate(+m[3], months[m[2].slice(0, 3).toLowerCase()], +m[1], now);
+  m = text.match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),?\s+(20\d{2})\b/i);
+  if (m) return makeDate(+m[3], months[m[1].slice(0, 3).toLowerCase()], +m[2], now);
+  return '';
+}
+
+function findTime(text: string): string {
+  const m = text.match(/\b(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?\b/);
+  if (!m) return '';
+  let h = +m[1];
+  const ap = (m[3] || '').toLowerCase();
+  if (ap === 'pm' && h < 12) h += 12;
+  if (ap === 'am' && h === 12) h = 0;
+  if (h > 23 || +m[2] > 59) return '';
+  return `${pad(h)}:${m[2]}`;
+}
+
+function findReceiptNumber(lines: string[]): string {
+  const patterns = [
+    /(?:receipt|invoice|order|transaction|ref(?:erence)?|check|bill)\s*(?:no\.?|number|#|id)?\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9\-]{3,})/i,
+    /(?:no\.?|#)\s*([A-Za-z0-9][A-Za-z0-9\-]{4,})/i,
+  ];
+  for (const line of lines) {
+    for (const p of patterns) {
+      const m = line.match(p);
+      if (m && /\d/.test(m[1])) return m[1].trim();
+    }
+  }
+  return '';
+}
+
+function findCurrency(text: string): string {
+  const code = text.match(/\b(USD|EUR|GBP|JPY|INR|CAD|AUD|KES|UGX|TZS|MXN|CHF|CNY)\b/);
+  if (code) return code[1];
+  for (const [sym, cur] of Object.entries(CURRENCY_SYMBOLS)) {
+    if (text.includes(sym)) return cur;
+  }
+  return 'USD';
+}
+
+function findMerchant(lines: string[]): string {
+  // The shop name is almost always one of the first lines: skip lines that are
+  // mostly numbers, addresses, or phone numbers.
+  for (const raw of lines.slice(0, 6)) {
+    const line = raw.trim();
+    if (line.length < 2) continue;
+    if (/^[\d\s\-+().]+$/.test(line)) continue;              // phone / numbers only
+    if (/\b(st|street|ave|avenue|rd|road|blvd|suite|ste|floor)\b/i.test(line)) continue;
+    if (/\b(tel|phone|www\.|http|@)/i.test(line)) continue;
+    return line;
+  }
+  return '';
+}
+
+export function parseReceipt(lines: string[], now: Date = new Date()): ParsedReceipt {
+  const text = lines.join('\n');
+  const { amount, tax } = findAmountAndTax(lines);
+  return {
+    merchant: findMerchant(lines),
+    receiptNumber: findReceiptNumber(lines),
+    date: findDate(text, now),
+    time: findTime(text),
+    amount,
+    currency: findCurrency(text),
+    tax,
+  };
+}
