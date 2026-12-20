@@ -1,0 +1,112 @@
+// Unit tests for the receipt parser. Run: node tests/ocr-parser.test.mjs
+// (Node 24 type-strips the .ts import; no test framework needed.)
+import assert from 'node:assert';
+import { parseReceipt } from '../src/lib/receiptParser.ts';
+
+const NOW = new Date('2026-12-19T12:00:00');
+let passed = 0;
+function check(name, lines, expected) {
+  const got = parseReceipt(lines, NOW);
+  for (const [k, v] of Object.entries(expected)) {
+    assert.strictEqual(got[k], v, `${name}: ${k} expected ${v}, got ${got[k]} (${JSON.stringify(got)})`);
+  }
+  passed++;
+  console.log(`ok - ${name}`);
+}
+
+// Abra's Wendy's receipt, Build 4 (Dec 19, 2026): "Total Items 2" above
+// Tax / PUW Total, money in a separate right-hand column. Old parser
+// filled Amount=2, Tax blank. Total $10.20, subtotal $9.38, tax $0.82.
+check('Wendy split-column (labels and amounts separate lines)', [
+  "Wendy's Restaurant #00010874",
+  '7520 Beach Blvd',
+  '12/19/2026 1:53 PM',
+  '2 Large Fries (@4.69)',
+  '9.38',
+  'Total Items 2',
+  'Tax',
+  '0.82',
+  'PUW Total',
+  '10.20',
+  'Visa ************1234',
+], { amount: 10.2, tax: 0.82, date: '2026-12-19', time: '13:53' });
+
+// Same receipt, amounts grouped after all labels (column reading order).
+check('Wendy amounts grouped at end', [
+  "Wendy's Restaurant #00010874",
+  '12/19/2026',
+  '2 Large Fries',
+  'Total Items 2',
+  'Tax',
+  'PUW Total',
+  '9.38',
+  '0.82',
+  '10.20',
+], { amount: 10.2, tax: 0.82 });
+
+// Same-line labels (classic layout).
+check('same-line Total and Tax', [
+  'Corner Cafe',
+  '12/18/2026',
+  'Latte 5.50',
+  'Subtotal 5.50',
+  'Tax 0.48',
+  'Total 5.98',
+], { amount: 5.98, tax: 0.48, date: '2026-12-18' });
+
+// Tax line with a percentage before the money.
+check('tax percent then money', [
+  'Shop',
+  'Subtotal $20.00',
+  'Sales Tax 8.75% $1.75',
+  'Grand Total $21.75',
+], { amount: 21.75, tax: 1.75 });
+
+// No tax printed: tax stays null, amount is the total (not change/cash).
+check('no tax, cash and change ignored', [
+  'Market',
+  'Bread 3.25',
+  'Total 3.25',
+  'Cash 5.00',
+  'Change 1.75',
+], { amount: 3.25, tax: null });
+
+// Quantity lines never become the amount.
+check('total items only plus largest decimal', [
+  'Store',
+  'Total Items 3',
+  'Item A 12.00',
+  'Item B 8.50',
+], { amount: 12, tax: null });
+
+// Date sanity: OCR year misread 2006 -> 2026 (Abra scan 2).
+check('year 2006 repaired to 2026', [
+  "Wendy's Restaurant #00010814",
+  '12/19/2006 1:53 PM',
+  'PUW Total 10.20',
+], { date: '2026-12-19', amount: 10.2 });
+
+// Two-digit year misread also repaired.
+check('two-digit year 06 repaired', [
+  'Cafe',
+  '12/19/06',
+  'Total 4.00',
+], { date: '2026-12-19' });
+
+// A genuinely old/far date with no near one-digit fix is dropped (''),
+// so the app falls back to today instead of storing a wrong year.
+check('far date dropped', [
+  'Cafe',
+  '01/05/1999',
+  'Total 4.00',
+], { date: '' });
+
+// Amount Due wording, thousands separator.
+check('amount due with comma', [
+  'Hotel',
+  'Room 1,200.00',
+  'Tax 144.00',
+  'Amount Due 1,344.00',
+], { amount: 1344, tax: 144 });
+
+console.log(`\n${passed} tests passed`);
