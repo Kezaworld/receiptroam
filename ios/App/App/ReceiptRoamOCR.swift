@@ -67,22 +67,33 @@ public class ReceiptRoamOCR: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
-            // Sort top-to-bottom. Vision's boundingBox origin is bottom-left,
-            // so a larger maxY means higher on the page.
-            let sorted = observations.sorted { $0.boundingBox.maxY > $1.boundingBox.maxY }
-            var lines: [String] = []
-            for observation in sorted {
-                if let candidate = observation.topCandidates(1).first {
-                    let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty {
-                        lines.append(text)
-                    }
-                }
+            // Reconstruct ROWS: label (left) and amount (right column) are
+            // separate observations on the same row. Group by vertical
+            // overlap, sort left-to-right within a row, join with two
+            // spaces so parser sees "Tax  0.82" / "PUW Total  10.20".
+            // Vision boundingBox origin is bottom-left (larger Y = higher).
+            let items: [(text: String, box: CGRect)] = observations.compactMap { o in
+                guard let c = o.topCandidates(1).first else { return nil }
+                let t = c.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? nil : (t, o.boundingBox)
+            }.sorted { $0.box.midY > $1.box.midY }
+            var rows: [[(text: String, box: CGRect)]] = []
+            for item in items {
+                if let idx = rows.indices.last,
+                   let first = rows[idx].first,
+                   abs(first.box.midY - item.box.midY) < max(first.box.height, item.box.height) * 0.6 {
+                    rows[idx].append(item)
+                } else { rows.append([item]) }
+            }
+            let lines: [String] = rows.map { row in
+                row.sorted { $0.box.minX < $1.box.minX }.map(\.text).joined(separator: "  ")
             }
             call?.resolve(["lines": lines])
         }
         request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
+        request.usesLanguageCorrection = false // correction corrupts numbers/labels on receipts
+        request.minimumTextHeight = 0.005 // small receipt print; default misses tax/total lines
+        request.customWords = ["Subtotal", "PUW", "Tax", "Total", "Amount Due"]
         // automaticallyDetectsLanguage needs iOS 16+; deployment target is
         // iOS 15, so guard it and fall back to English on older devices.
         if #available(iOS 16.0, *) {
