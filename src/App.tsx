@@ -455,6 +455,11 @@ function ReviewScreen(props: {
         {!d.manual && d.ocrLines.length === 0 && (
           <p className="hint">We could not read this one automatically. The photo is saved — just type the few fields below.</p>
         )}
+        {!d.manual && d.ocrLines.length > 0 && (
+          <details><summary>What the scan read</summary>
+            <pre style={{whiteSpace:'pre-wrap',fontSize:12}}>{d.ocrLines.join('\n')}</pre>
+          </details>
+        )}
         <label>Shop name<input value={d.merchant} onChange={(e) => set({ merchant: e.target.value })} /></label>
         <label>Receipt number<input value={d.receiptNumber} onChange={(e) => set({ receiptNumber: e.target.value })} /></label>
         <div className="row">
