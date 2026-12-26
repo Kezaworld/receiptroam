@@ -39,8 +39,21 @@ function pad(n: number): string {
 // Decimal money tokens on a line, e.g. "10.20", "$1,234.56", "0.82".
 // Percentages ("8.75%") and per-unit prices ("@4.69") are excluded by
 // the caller via line checks; here we just return the numbers in order.
+// OCR digit confusions inside money: 1O.2O, 10,20 (comma decimal),
+export function normalizeMoneyText(line: string): string {
+  let t = line;
+  // letter-for-digit only when adjacent to digits/dot in a money-like run
+  t = t.replace(/(?<=\d)[Oo](?=[\d.])/g, '0').replace(/(?<=[\d.])[Oo](?=\d|\b)/g, '0');
+  t = t.replace(/\b[Oo](?=\.\d{2}\b)/g, '0');
+  t = t.replace(/(?<=\d)[lI|](?=[\d.])/g, '1');
+  t = t.replace(/(\d)\s*,\s*(\d{2})\b(?!\d)/g, '$1.$2'); // 10,20 not 1,200.00
+  t = t.replace(/(\d)\s*\.\s*(\d{2})\b/g, '$1.$2');
+  t = t.replace(/(^|\s)\.\s*(\d{2})\b/g, '$10.$2'); // .82 -> 0.82
+  return t;
+}
+
 function moneyTokens(line: string): number[] {
-  const cleaned = line.replace(/,/g, '').replace(/(\d)\s*\.\s*(\d{2})\b/g, '$1.$2');
+  const cleaned = normalizeMoneyText(line).replace(/(\d),(\d{3})\./g, '$1$2.');
   const out: number[] = [];
   const re = /-?\d+\.\d{2}\b/g;
   let m: RegExpExecArray | null;
@@ -56,7 +69,7 @@ function moneyTokens(line: string): number[] {
 // A line that is only a money amount (the right-hand column Vision split
 // off), e.g. "10.20", "$10.20", "0.82".
 function standaloneMoney(line: string): number | null {
-  const t = line.trim().replace(/^[$€£¥₹]\s*/, '');
+  const t = normalizeMoneyText(line.trim()).replace(/^[$€£¥₹]\s*/, '').replace(/\s/g,'');
   if (!/^-?\d{1,3}(?:,\d{3})*\.\d{2}$/.test(t) && !/^-?\d+\.\d{2}$/.test(t)) return null;
   const n = parseFloat(t.replace(/,/g, ''));
   return Number.isFinite(n) ? n : null;
@@ -68,6 +81,8 @@ function standaloneMoney(line: string): number | null {
 function moneyNearLabel(lines: string[], i: number): number | null {
   const same = moneyTokens(lines[i]).filter((n) => n >= 0);
   if (same.length > 0) return same[same.length - 1];
+  const oneDec = normalizeMoneyText(lines[i]).match(/-?\d+\.\d\b(?!%)/);
+  if (oneDec) return parseFloat(oneDec[0]);
   for (const d of [1, -1, 2, -2]) {
     const j = i + d;
     if (j < 0 || j >= lines.length) continue;
@@ -91,21 +106,29 @@ function labelledMoney(
   lines: string[],
   label: RegExp,
   exclude?: RegExp,
+  prefer: 'first' | 'last' | 'max' = 'first',
 ): number | null {
+  const found: number[] = [];
   for (let i = 0; i < lines.length; i++) {
     if (!label.test(lines[i])) continue;
     if (exclude && exclude.test(lines[i])) continue;
     if (NON_MONEY_TOTAL.test(lines[i])) continue;
     const n = moneyNearLabel(lines, i);
-    if (n !== null && n > 0) return n;
+    if (n !== null && n > 0) found.push(n);
   }
-  return null;
+  if (!found.length) return null;
+  if (prefer === 'max') return Math.max(...found);
+  if (prefer === 'last') return found[found.length - 1];
+  return found[0];
 }
 
 function allDecimalAmounts(lines: string[]): { value: number; line: number }[] {
   const out: { value: number; line: number }[] = [];
   lines.forEach((line, i) => {
     if (AMOUNT_EXCLUDE_LINE.test(line)) return;
+    // standalone amount whose neighbouring label is Cash/Change/Tendered
+    if (standaloneMoney(line) !== null &&
+        [lines[i-1], lines[i+1]].some((l) => l && /\b(change|cash|tender(ed)?)\b/i.test(l) && moneyTokens(l).length === 0)) return;
     if (/@\s*\d/.test(line)) return; // per-unit price line
     for (const n of moneyTokens(line)) {
       if (n > 0) out.push({ value: n, line: i });
@@ -121,7 +144,7 @@ function round2(n: number): number {
 function findAmountAndTax(lines: string[]): { amount: number | null; tax: number | null } {
   const subtotal = labelledMoney(lines, SUBTOTAL_LABEL);
   let tax = labelledMoney(lines, TAX_LABEL, SUBTOTAL_LABEL);
-  let amount = labelledMoney(lines, TOTAL_LABEL, SUBTOTAL_LABEL);
+  let amount = labelledMoney(lines, TOTAL_LABEL, SUBTOTAL_LABEL, 'max');
 
   const decimals = allDecimalAmounts(lines);
   const values = [...new Set(decimals.map((d) => round2(d.value)))];
@@ -155,6 +178,37 @@ function findAmountAndTax(lines: string[]): { amount: number | null; tax: number
     }
   }
 
+  // Implied total/tax: subtotal known, a larger decimal exists, and the
+  // difference is a plausible tax even if the tax token itself was missed
+  // by OCR (e.g. ".82" dropped). Also rescues amount==subtotal mis-picks.
+  if (subtotal !== null && values.length) {
+    const largest = Math.max(...values);
+    if (largest > subtotal) {
+      const diff = round2(largest - subtotal);
+      if (diff > 0 && diff <= subtotal * 0.4 &&
+          (amount === null || amount <= subtotal || amount === largest)) {
+        amount = largest;
+        if (tax === null || Math.abs(round2(subtotal + tax) - amount) > 0.02) tax = diff;
+      }
+    }
+  }
+  // Implausible tax (neighbour column gave subtotal/total) -> drop, derive below.
+  if (tax !== null && subtotal !== null && tax > subtotal * 0.4) tax = null;
+  if (tax !== null && amount !== null && tax >= amount * 0.5) tax = null;
+  // Inconsistent tax vs subtotal+tax=amount -> trust amount-subtotal.
+  if (tax !== null && subtotal !== null && amount !== null && amount > subtotal &&
+      Math.abs(round2(subtotal + tax) - amount) > 0.02) {
+    const diff = round2(amount - subtotal);
+    tax = diff <= subtotal * 0.4 ? diff : null;
+  }
+  // Tax label present but its amount token was missed by OCR, and an
+  // unlabelled subtotal-sized decimal sits below the total: tax = diff.
+  if (tax === null && amount !== null && lines.some((l) => TAX_LABEL.test(l))) {
+    const amt = amount;
+    const cands = values.filter((v) => v < amt && v > amt * 0.6 &&
+      round2(amt - v) <= v * 0.4);
+    if (cands.length) tax = round2(amt - Math.max(...cands));
+  }
   // Derive tax from a labelled total and subtotal.
   if (tax === null && amount !== null && subtotal !== null && amount > subtotal) {
     tax = round2(amount - subtotal);
