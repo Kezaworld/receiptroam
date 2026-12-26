@@ -109,4 +109,15 @@ check('amount due with comma', [
   'Amount Due 1,344.00',
 ], { amount: 1344, tax: 144 });
 
+
+// Build 6: real-Vision variants that defeated Build 5
+check('tax as .82, total comma decimal', ["Wendy's",'Subtotal 9.38','Tax .82','PUW Total 10,20'], {amount:10.2,tax:0.82});
+check('letter O in amounts', ["Wendy's",'Subtotal 9.38','Tax O.82','Total 1O.2O'], {amount:10.2,tax:0.82});
+check('tax token missed, implied from subtotal+largest', ["Wendy's",'9.38','Total Items 2','Tax','PUW Total','10.20'], {amount:10.2,tax:0.82});
+check('amount mis-picked as subtotal, tax missed', ['Cafe','Subtotal 9.38','Tax','Total 9.38','10.20'], {amount:10.2,tax:0.82});
+check('split cash/change column not amount', ['Market','Subtotal 9.38','Tax 0.82','Total 10.20','Cash','20.00','Change','9.80'], {amount:10.2,tax:0.82});
+check('spaces in amounts', ['Cafe','Subtotal 9 . 38','Tax 0 . 82','Total $ 10 . 20'], {amount:10.2,tax:0.82});
+check('row-joined labels', ["Wendy's Restaurant",'Total Items 2','Tax  0.82','PUW Total  10.20'], {amount:10.2,tax:0.82});
+check('implausible tax neighbour corrected', ['Cafe','Subtotal 9.38','Tax','9.38','Total 10.20'], {amount:10.2,tax:0.82});
+
 console.log(`\n${passed} tests passed`);
