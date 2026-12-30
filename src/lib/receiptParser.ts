@@ -374,6 +374,31 @@ function findMerchant(lines: string[]): string {
   return titled || candidates[0] || '';
 }
 
+// Clean a stored/displayed company name (Clare, Dec 30, 2026: extreme
+// clean — company, date, total only). Old saved receipts can hold a whole
+// OCR paragraph as the "name" (Amazon slip saved by v1); recover a known
+// merchant from it, else a short clean segment, else '' so the UI can
+// show a "Receipt" fallback instead of a garbage paragraph.
+export function cleanMerchantName(raw: string): string {
+  const text = (raw || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  for (const [re, name] of KNOWN_MERCHANTS) {
+    if (re.test(text)) return name;
+  }
+  const words = text.split(' ').filter(Boolean);
+  if (text.length <= 60 && words.length <= 8 && !isCodeLikeLine(text)) return text;
+  // Long/garbage: look for one short, clean, name-like segment.
+  for (const seg of text.split(/[\n.;|]/)) {
+    const cand = seg.trim();
+    if (cand.length < 2 || cand.length > 60) continue;
+    if (cand.split(' ').filter(Boolean).length > 8) continue;
+    if (isCodeLikeLine(cand)) continue;
+    if (/\b(total|subtotal|tax|amount|order|receipt|invoice|date|ship|deliver|qty|item|return|replace|visit)\b/i.test(cand)) continue;
+    if (/^[A-Z][A-Za-z'&.\-]*(\s+[A-Z0-9][A-Za-z'&.\-]*)*$/.test(cand)) return cand;
+  }
+  return '';
+}
+
 export function parseReceipt(lines: string[], now: Date = new Date()): ParsedReceipt {
   const text = lines.join('\n');
   const { amount, tax } = findAmountAndTax(lines);
