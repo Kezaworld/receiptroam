@@ -15,7 +15,10 @@ import { exportCsv, exportAllZip, shareReceiptPhoto, printReceipt } from './lib/
 import './App.css';
 
 const PRIVACY_URL = 'https://kezaworld.github.io/receiptroam-pages/privacy.html';
-const TERMS_URL = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
+const TERMS_URL = Capacitor.getPlatform() === 'android'
+  ? 'https://play.google.com/about/play-terms/'
+  : 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
+const TERMS_LABEL = Capacitor.getPlatform() === 'android' ? 'Google Play Terms' : 'Apple Standard EULA';
 const SUPPORT_URL = 'https://kezaworld.github.io/receiptroam-pages/support.html';
 
 type Screen =
@@ -133,10 +136,10 @@ export default function App() {
           merchant: parsed.merchant,
           receiptNumber: parsed.receiptNumber,
           date: parsed.date || todayIso(),
-          time: parsed.time,
+          time: '', // not shown/filled (Clare: only total, shop, date, receipt no.)
           amount: parsed.amount !== null ? String(parsed.amount) : '',
           currency: parsed.currency,
-          tax: parsed.tax !== null ? String(parsed.tax) : '',
+          tax: '', // parser keeps tax internally for total derivation only
           category: 'Other',
           purpose: '',
           imageBase64: base64,
@@ -365,7 +368,7 @@ export default function App() {
             <li>Tap Scan, take the photo, check what the app read, then tap Save.</li>
             <li>Find any receipt by typing the shop name or the receipt number.</li>
             <li>Create a trip once — receipts with dates inside the trip land in it by themselves.</li>
-            <li>Privacy policy: <a href={PRIVACY_URL} target="_blank" rel="noreferrer">ReceiptRoam Privacy Policy</a>. Terms of use: <a href={TERMS_URL} target="_blank" rel="noreferrer">Apple Standard EULA</a>. Support: <a href={SUPPORT_URL} target="_blank" rel="noreferrer">ReceiptRoam Support</a>.</li>
+            <li>Privacy policy: <a href={PRIVACY_URL} target="_blank" rel="noreferrer">ReceiptRoam Privacy Policy</a>. Terms of use: <a href={TERMS_URL} target="_blank" rel="noreferrer">{TERMS_LABEL}</a>. Support: <a href={SUPPORT_URL} target="_blank" rel="noreferrer">ReceiptRoam Support</a>.</li>
           </ul>
         </section>
       </footer>
@@ -462,16 +465,9 @@ function ReviewScreen(props: {
         )}
         <label>Shop name<input value={d.merchant} onChange={(e) => set({ merchant: e.target.value })} /></label>
         <label>Receipt number<input value={d.receiptNumber} onChange={(e) => set({ receiptNumber: e.target.value })} /></label>
+        <label>Date<input type="date" value={d.date} onChange={(e) => set({ date: e.target.value })} /></label>
+        <label>Grand total<input inputMode="decimal" value={d.amount} onChange={(e) => set({ amount: e.target.value })} /></label>
         <div className="row">
-          <label>Date<input type="date" value={d.date} onChange={(e) => set({ date: e.target.value })} /></label>
-          <label>Time<input type="time" value={d.time} onChange={(e) => set({ time: e.target.value })} /></label>
-        </div>
-        <div className="row">
-          <label>Amount<input inputMode="decimal" value={d.amount} onChange={(e) => set({ amount: e.target.value })} /></label>
-          <label>Currency<input value={d.currency} onChange={(e) => set({ currency: e.target.value.toUpperCase() })} /></label>
-        </div>
-        <div className="row">
-          <label>Tax<input inputMode="decimal" value={d.tax} onChange={(e) => set({ tax: e.target.value })} /></label>
           <label>Category
             <select value={d.category} onChange={(e) => set({ category: e.target.value })}>
               {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -513,9 +509,8 @@ function ReceiptScreen(props: {
         <h2>{r.merchant}</h2>
         <p className="total">{fmtMoney(r.amount, r.currency)}</p>
         <dl className="details">
-          <div><dt>Date</dt><dd>{r.date}{r.time ? ` · ${r.time}` : ''}</dd></div>
+          <div><dt>Date</dt><dd>{r.date}</dd></div>
           {r.receiptNumber && <div><dt>Receipt number</dt><dd>{r.receiptNumber}</dd></div>}
-          {r.tax !== null && <div><dt>Tax</dt><dd>{fmtMoney(r.tax, r.currency)}</dd></div>}
           <div><dt>Category</dt><dd>{r.category}</dd></div>
           {r.purpose && <div><dt>What was this for?</dt><dd>{r.purpose}</dd></div>}
           {r.manual && <div><dt>Entry</dt><dd>Typed in by hand (no photo)</dd></div>}
