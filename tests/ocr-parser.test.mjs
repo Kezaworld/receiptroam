@@ -1,7 +1,7 @@
 // Unit tests for the receipt parser. Run: node tests/ocr-parser.test.mjs
 // (Node 24 type-strips the .ts import; no test framework needed.)
 import assert from 'node:assert';
-import { parseReceipt } from '../src/lib/receiptParser.ts';
+import { parseReceipt, cleanMerchantName } from '../src/lib/receiptParser.ts';
 
 const NOW = new Date('2026-12-19T12:00:00');
 let passed = 0;
@@ -154,5 +154,20 @@ check('title-case merchant', [
   'Corner Cafe',
   'Total 5.98',
 ], { merchant: 'Corner Cafe', amount: 5.98 });
+
+
+// Extreme-clean display (Dec 30, 2026): old saved garbage-paragraph
+// company names clean up; uncleanable -> '' (UI shows "Receipt").
+function checkClean(name, raw, expected) {
+  assert.strictEqual(cleanMerchantName(raw), expected, `${name}: got ${cleanMerchantName(raw)}`);
+  passed++; console.log(`ok - ${name}`);
+}
+checkClean('saved Amazon garbage paragraph -> Amazon',
+  '0/NBBKQDzGc/-1 of 1-//DX7-CART-B/next-1 dc/0/1228-17:00/1228-11:46 Visit Amazon.com/returns Return or replace your item separately. quicker service. We have sent this part of your order to ensure Qty. Your order of December 28, 2026 (Order ID Purchase Order#: School',
+  'Amazon');
+checkClean('uncleanable code garbage -> blank', 'X7K9/QP2M-3 of 4-CART-A/next-9 zz/0/0101', '');
+checkClean('clean company kept', 'Corner Cafe', 'Corner Cafe');
+checkClean('long sentence no merchant -> blank',
+  'Thank you for shopping with us today please come back again soon and tell all of your friends about our wonderful store specials', '');
 
 console.log(`\n${passed} tests passed`);
