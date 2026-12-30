@@ -57,6 +57,39 @@ body {
   color: var(--teal);
 }
 
+/* Collapsible footer sections (Premium / Your data / Help): title row is
+   the tap target, arrow shows open/closed, body hidden while collapsed. */
+.section-head {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+}
+
+.section-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--teal);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.section-arrow {
+  font-size: 18px;
+  color: var(--teal);
+  flex-shrink: 0;
+}
+
+.section-body { margin-top: 10px; }
+.section-body > p:first-child { margin-top: 0; }
+
 .btn {
   appearance: none;
   border: none;

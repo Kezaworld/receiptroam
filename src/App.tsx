@@ -3,7 +3,7 @@
 // Membership lock screen carries the Privacy Policy + Terms of Use links
 // (Apple Guideline 3.1.2(c)) — built in from the start.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { Capacitor } from '@capacitor/core';
 import type { Receipt, ReceiptRoamData, Trip } from './lib/types';
@@ -354,32 +354,44 @@ export default function App() {
 
       <footer className="foot">
         <PremiumSection flash={flash} />
-        <section className="card">
-          <h2>Your data</h2>
+        <CollapsibleCard title="Your data">
           <p>Your receipts live on this device only. Nothing is sent to a server by this app.</p>
           <div className="row">
             <button className="btn ghost" onClick={() => void exportAllZip(data.receipts, data.trips, 'all-receipts').then((n) => flash(`Download ready — ${n} photos included.`))}>Download all my receipts</button>
             <button className="btn ghost" onClick={() => void exportCsv(data.receipts, data.trips, 'all-receipts')}>Send all to Excel</button>
           </div>
-        </section>
-        <section className="card">
-          <h2>Help</h2>
+        </CollapsibleCard>
+        <CollapsibleCard title="Help">
           <ul className="help">
             <li>Tap Scan receipt, point camera at receipt — total, business and date fill automatically. Or tap Upload receipt photo to pick one you already took. Check, then tap Save.</li>
             <li>Find any receipt by typing the shop name or the receipt number.</li>
             <li>Create a trip once — receipts with dates inside the trip land in it by themselves.</li>
             <li>Privacy policy: <a href={PRIVACY_URL} target="_blank" rel="noreferrer">ReceiptRoam Privacy Policy</a>. Terms of use: <a href={TERMS_URL} target="_blank" rel="noreferrer">{TERMS_LABEL}</a>. Support: <a href={SUPPORT_URL} target="_blank" rel="noreferrer">ReceiptRoam Support</a>.</li>
           </ul>
-        </section>
+        </CollapsibleCard>
       </footer>
     </div>
   );
 }
 
-function PremiumSection({ flash }: { flash: (m: string) => void }) {
+// Footer sections start collapsed (clean, short page); tap the title or
+// arrow to open one, tap again to collapse it.
+function CollapsibleCard({ title, children }: { title: string; children: ReactNode }) {
+  const [collapsed, setCollapsed] = useState(true);
   return (
     <section className="card">
-      <h2>Premium</h2>
+      <button type="button" className="section-head" onClick={() => setCollapsed((c) => !c)} aria-expanded={!collapsed}>
+        <span className="section-title">{title}</span>
+        <span className="section-arrow" aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+      </button>
+      {!collapsed && <div className="section-body">{children}</div>}
+    </section>
+  );
+}
+
+function PremiumSection({ flash }: { flash: (m: string) => void }) {
+  return (
+    <CollapsibleCard title="Premium">
       <p>First month free on both plans. Then {PREMIUM_PRICES.monthly}, or {PREMIUM_PRICES.yearly}. Cancel anytime.</p>
       <div className="row">
         <button className="btn ghost" onClick={async () => { if (await purchase(PRODUCT_IDS.monthly)) flash('Monthly plan active.'); }}>Monthly — $4.99</button>
@@ -388,7 +400,7 @@ function PremiumSection({ flash }: { flash: (m: string) => void }) {
       </div>
       <p className="hint">{Capacitor.getPlatform() === 'android' ? 'Premium is billed through Google Play. Subscriptions renew automatically unless cancelled in Google Play.' : 'Premium is billed through the App Store. Subscriptions renew automatically unless cancelled in your App Store account settings.'}</p>
       <p className="hint"><a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a> · <a href={TERMS_URL} target="_blank" rel="noreferrer">Terms of Use (EULA)</a></p>
-    </section>
+    </CollapsibleCard>
   );
 }
 
