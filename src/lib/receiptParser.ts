@@ -103,7 +103,10 @@ const PARTIAL_TOTAL_LABEL =
 // Explicitly labelled whole-order totals win over every other total,
 // even when larger (order total > shipment total).
 const STRONG_TOTAL_LABEL =
-  /\b(grand\s+total|order\s+(grand\s+)?total|total\s+for\s+this\s+order|total\s+due|amount\s+due|balance\s+due|total\s+amount\s+due|total\s+charged|amount\s+charged)\b/i;
+  /\b(grand\s+total|order\s+(grand\s+)?total|total\s+for\s+this\s+order|total\s+due|amount\s+due|balance\s+due|total\s+amount\s+due|total\s+charged|amount\s+charged|paid\s+via|paid\s+with|amount\s+paid|total\s+paid|payment\s+total|payment\s+amount|charged\s+to)\b/i;
+// "Paid via Credit/Debit $36.51" is what Clare actually paid on the
+// Amazon slip (Dec 30, 2026 v6 device test) — tier 1, beats the
+// $20.21 shipment total even though no "total" word appears.
 const TOTAL_LABEL =
   /\b(grand\s+total|order\s+total|total\s+due|amount\s+due|balance\s+due|total\s+amount|amount\s+paid|total\s+paid|to\s+pay|please\s+pay|puw\s+total|total)\b/i;
 const NOT_A_TOTAL_LABEL = new RegExp(
@@ -266,33 +269,71 @@ function makeDate(year: number, month: number, day: number, now: Date): string {
   return `${y}-${pad(month)}-${pad(day)}`;
 }
 
-function findDate(text: string, now: Date): string {
-  // YYYY-MM-DD / YYYY/MM/DD
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
+};
+const MONTH_RE = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*';
+
+// First valid date of any common format inside a text fragment.
+// Long-month forms tolerate OCR variants: "December 28, 2026",
+// "December 28,2026", "December 28th 2026", "28 December 2026".
+function dateInFragment(text: string, now: Date): string {
   let m = text.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
-  if (m) return makeDate(+m[1], +m[2], +m[3], now);
-  // MM/DD/YYYY or MM-DD-YYYY (US first; if first part > 12, treat as DD/MM)
+  if (m) { const d = makeDate(+m[1], +m[2], +m[3], now); if (d) return d; }
+  m = text.match(new RegExp(`\\b${MONTH_RE}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s*,?\\s*(20\\d{2})\\b`, 'i'));
+  if (m) { const d = makeDate(+m[3], MONTHS[m[1].slice(0, 4).toLowerCase()] ?? MONTHS[m[1].slice(0, 3).toLowerCase()], +m[2], now); if (d) return d; }
+  m = text.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_RE}\\.?\\s*,?\\s*(20\\d{2})\\b`, 'i'));
+  if (m) { const d = makeDate(+m[3], MONTHS[m[2].slice(0, 4).toLowerCase()] ?? MONTHS[m[2].slice(0, 3).toLowerCase()], +m[1], now); if (d) return d; }
   m = text.match(/\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2})\b/);
   if (m) {
     let a = +m[1], b = +m[2];
     if (a > 12 && b <= 12) [a, b] = [b, a];
-    return makeDate(+m[3], a, b, now);
+    const d = makeDate(+m[3], a, b, now); if (d) return d;
   }
-  // MM/DD/YY (two-digit year; still sanity-checked, so 12/19/06 -> 2026)
   m = text.match(/\b(\d{1,2})[-/](\d{1,2})[-/](\d{2})\b/);
   if (m) {
     let a = +m[1], b = +m[2];
     if (a > 12 && b <= 12) [a, b] = [b, a];
-    return makeDate(2000 + +m[3], a, b, now);
+    const d = makeDate(2000 + +m[3], a, b, now); if (d) return d;
   }
-  // DD Mon YYYY / Mon DD, YYYY
-  const months: Record<string, number> = {
-    jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
-    jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
-  };
-  m = text.match(/\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(20\d{2})\b/i);
-  if (m) return makeDate(+m[3], months[m[2].slice(0, 3).toLowerCase()], +m[1], now);
-  m = text.match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),?\s+(20\d{2})\b/i);
-  if (m) return makeDate(+m[3], months[m[1].slice(0, 3).toLowerCase()], +m[2], now);
+  return '';
+}
+
+// Explicit purchase/order date phrases win over every other date on the
+// slip (Clare, Dec 30, 2026: "Your order of December 28, 2026" was
+// ignored and the app filled today). Expected-delivery dates are the
+// lowest priority — they are not the purchase date.
+const EXPLICIT_DATE_LABEL =
+  /\b(your\s+order\s+of|order\s+date|date\s+of\s+purchase|purchase\s+date|ordered\s+on|transaction\s+date|invoice\s+date|receipt\s+date|date\s+of\s+order)\b/i;
+const DELIVERY_DATE_LABEL =
+  /\b(expected\s+delivery|delivery\s+date|deliver(?:y|ed)?\s+by|arriv(?:al|es|ing)|ship(?:ped|ping)?\s+date|estimated\s+delivery)\b/i;
+
+function findDate(lines: string[], now: Date): string {
+  const text = lines.join('\n');
+  // Tier 1: explicit order/purchase date phrase, date near the phrase
+  // (same line, or the following ~60 chars for column-split OCR).
+  const labelRe = new RegExp(EXPLICIT_DATE_LABEL.source, 'gi');
+  let lm: RegExpExecArray | null;
+  while ((lm = labelRe.exec(text)) !== null) {
+    const frag = text.slice(lm.index, lm.index + lm[0].length + 60);
+    const d = dateInFragment(frag, now);
+    if (d) return d;
+  }
+  // Tier 2: any date on a line that is not a delivery-date line.
+  for (const line of lines) {
+    if (DELIVERY_DATE_LABEL.test(line)) continue;
+    const d = dateInFragment(line, now);
+    if (d) return d;
+  }
+  // Tier 3: joined text (date split across lines), then delivery lines.
+  const joined = dateInFragment(
+    lines.filter((l) => !DELIVERY_DATE_LABEL.test(l)).join(' '), now);
+  if (joined) return joined;
+  for (const line of lines) {
+    const d = dateInFragment(line, now);
+    if (d) return d;
+  }
   return '';
 }
 
@@ -421,7 +462,7 @@ export function parseReceipt(lines: string[], now: Date = new Date()): ParsedRec
   return {
     merchant: findMerchant(lines),
     receiptNumber: findReceiptNumber(lines),
-    date: findDate(text, now),
+    date: findDate(lines, now),
     time: findTime(text),
     amount,
     currency: findCurrency(text),
