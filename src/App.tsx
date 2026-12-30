@@ -10,6 +10,7 @@ import type { Receipt, ReceiptRoamData, Trip } from './lib/types';
 import { CATEGORIES, newId } from './lib/types';
 import { loadData, saveData, savePhoto, loadPhoto, deletePhoto } from './lib/store';
 import { recognizeReceipt, parseReceipt } from './lib/ocr';
+import { cleanMerchantName } from './lib/receiptParser';
 import { PRODUCT_IDS, PREMIUM_PRICES, purchase, restorePurchases, checkEntitlement } from './lib/storekit';
 import { exportCsv, exportAllZip, shareReceiptPhoto, printReceipt } from './lib/export';
 import './App.css';
@@ -90,7 +91,20 @@ export default function App() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    loadData().then(setData);
+    loadData().then((loaded) => {
+      // Extreme-clean (Dec 30, 2026): old saved receipts may hold an OCR
+      // paragraph as the company name. Clean on load; uncleanable shows
+      // "Receipt". Amount/date are never touched.
+      let changed = false;
+      const receipts = loaded.receipts.map((r) => {
+        const merchant = cleanMerchantName(r.merchant) || 'Receipt';
+        if (merchant !== r.merchant) changed = true;
+        return merchant === r.merchant ? r : { ...r, merchant };
+      });
+      const next = changed ? { ...loaded, receipts } : loaded;
+      setData(next);
+      if (changed) void saveData(next);
+    });
     checkEntitlement().then((e) => setEntitled(e.active)).catch(() => setEntitled(false));
   }, []);
 
@@ -136,7 +150,7 @@ export default function App() {
           merchant: parsed.merchant,
           receiptNumber: parsed.receiptNumber,
           date: parsed.date || todayIso(),
-          time: '', // not shown/filled (Clare: only total, shop, date, receipt no.)
+          time: '', // not shown/filled (Clare: only company, date, total)
           amount: parsed.amount !== null ? String(parsed.amount) : '',
           currency: parsed.currency,
           tax: '', // parser keeps tax internally for total derivation only
@@ -179,14 +193,14 @@ export default function App() {
   const saveDraft = async (draft: DraftReceipt, scanAnother: boolean) => {
     const amount = parseFloat(draft.amount);
     if (!draft.merchant.trim() || !Number.isFinite(amount)) {
-      flash('Please add the shop name and the amount.');
+      flash('Please add the company name and the total amount.');
       return;
     }
     const dupe = data.receipts.find(
       (r) => r.merchant.trim().toLowerCase() === draft.merchant.trim().toLowerCase()
         && Math.abs(r.amount - amount) < 0.005 && r.date === draft.date,
     );
-    if (dupe && !window.confirm('This looks like a receipt you already saved (same shop, amount, and date). Save it anyway?')) {
+    if (dupe && !window.confirm('This looks like a receipt you already saved (same company, total, and date). Save it anyway?')) {
       return;
     }
     const id = newId();
@@ -196,7 +210,7 @@ export default function App() {
     }
     const receipt: Receipt = {
       id,
-      merchant: draft.merchant.trim(),
+      merchant: cleanMerchantName(draft.merchant) || draft.merchant.trim().slice(0, 60),
       receiptNumber: draft.receiptNumber.trim(),
       date: draft.date || todayIso(),
       time: draft.time,
@@ -364,7 +378,7 @@ export default function App() {
         <CollapsibleCard title="Help">
           <ul className="help">
             <li>Tap Scan receipt, point camera at receipt — total, business and date fill automatically. Or tap Upload receipt photo to pick one you already took. Check, then tap Save.</li>
-            <li>Find any receipt by typing the shop name or the receipt number.</li>
+            <li>Find any receipt by typing the company name.</li>
             <li>Create a trip once — receipts with dates inside the trip land in it by themselves.</li>
             <li>Privacy policy: <a href={PRIVACY_URL} target="_blank" rel="noreferrer">ReceiptRoam Privacy Policy</a>. Terms of use: <a href={TERMS_URL} target="_blank" rel="noreferrer">{TERMS_LABEL}</a>. Support: <a href={SUPPORT_URL} target="_blank" rel="noreferrer">ReceiptRoam Support</a>.</li>
           </ul>
@@ -408,8 +422,8 @@ function ReceiptRow({ r, onOpen }: { r: Receipt; onOpen: (id: string) => void })
   return (
     <button className="receipt-row" onClick={() => onOpen(r.id)}>
       <span className="rr-main">
-        <strong>{r.merchant || 'Receipt'}</strong>
-        <small>{r.date}{r.receiptNumber ? ` · No. ${r.receiptNumber}` : ''}{r.manual ? ' · manual' : ''}</small>
+        <strong>{cleanMerchantName(r.merchant) || 'Receipt'}</strong>
+        <small>{r.date}</small>
       </span>
       <span className="rr-amount">{fmtMoney(r.amount, r.currency)}</span>
     </button>
@@ -428,7 +442,7 @@ function HomeScreen(props: {
   const recent = props.data.receipts.slice(0, 5);
   return (
     <main>
-      <button className="search-box" onClick={props.onSearch}>Receipt number or shop name</button>
+      <button className="search-box" onClick={props.onSearch}>Company name</button>
       <button className="btn big" onClick={props.onScan} disabled={props.busy}>{props.busy ? 'Opening camera…' : '📷 Scan receipt'}</button>
       <p className="hint">Point camera at receipt — total, business and date fill automatically.</p>
       <button className="btn" onClick={props.onUpload} disabled={props.busy}>Upload receipt photo</button>
@@ -476,10 +490,9 @@ function ReviewScreen(props: {
             <pre style={{whiteSpace:'pre-wrap',fontSize:12}}>{d.ocrLines.join('\n')}</pre>
           </details>
         )}
-        <label>Shop name<input value={d.merchant} onChange={(e) => set({ merchant: e.target.value })} /></label>
-        <label>Receipt number<input value={d.receiptNumber} onChange={(e) => set({ receiptNumber: e.target.value })} /></label>
-        <label>Date<input type="date" value={d.date} onChange={(e) => set({ date: e.target.value })} /></label>
-        <label>Grand total<input inputMode="decimal" value={d.amount} onChange={(e) => set({ amount: e.target.value })} /></label>
+        <label>Company name<input value={d.merchant} onChange={(e) => set({ merchant: e.target.value })} /></label>
+        <label>Date of purchase<input type="date" value={d.date} onChange={(e) => set({ date: e.target.value })} /></label>
+        <label>Total amount<input inputMode="decimal" value={d.amount} onChange={(e) => set({ amount: e.target.value })} /></label>
         <div className="row">
           <label>Category
             <select value={d.category} onChange={(e) => set({ category: e.target.value })}>
@@ -519,11 +532,10 @@ function ReceiptScreen(props: {
       <section className="card">
         <button className="btn ghost small" onClick={props.onBack}>← Back</button>
         {photo && <img className="receipt-photo" src={photo} alt="Receipt" />}
-        <h2>{r.merchant}</h2>
+        <h2 className="merchant-title">{cleanMerchantName(r.merchant) || 'Receipt'}</h2>
         <p className="total">{fmtMoney(r.amount, r.currency)}</p>
         <dl className="details">
           <div><dt>Date</dt><dd>{r.date}</dd></div>
-          {r.receiptNumber && <div><dt>Receipt number</dt><dd>{r.receiptNumber}</dd></div>}
           <div><dt>Category</dt><dd>{r.category}</dd></div>
           {r.purpose && <div><dt>What was this for?</dt><dd>{r.purpose}</dd></div>}
           {r.manual && <div><dt>Entry</dt><dd>Typed in by hand (no photo)</dd></div>}
@@ -691,7 +703,7 @@ function SearchScreen(props: {
     const needle = q.trim().toLowerCase();
     const min = parseFloat(minAmount);
     return props.data.receipts.filter((r) => {
-      if (needle && !r.merchant.toLowerCase().includes(needle) && !r.receiptNumber.toLowerCase().includes(needle)) return false;
+      if (needle && !(cleanMerchantName(r.merchant) || 'Receipt').toLowerCase().includes(needle)) return false;
       if (Number.isFinite(min) && r.amount < min) return false;
       if (month && monthKey(r.date) !== month) return false;
       return true;
@@ -702,7 +714,7 @@ function SearchScreen(props: {
       <section className="card">
         <button className="btn ghost small" onClick={props.onBack}>← Back</button>
         <h2>Find a receipt</h2>
-        <label>Receipt number or shop name<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Starbucks or 884120" autoFocus /></label>
+        <label>Company name<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Starbucks" autoFocus /></label>
         <div className="row">
           <label>Amount over<input inputMode="decimal" value={minAmount} onChange={(e) => setMinAmount(e.target.value)} /></label>
           <label>Month<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>

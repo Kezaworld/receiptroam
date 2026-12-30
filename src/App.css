@@ -177,6 +177,7 @@ input, select {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   width: 100%;
   text-align: left;
   background: #fff;
@@ -190,6 +191,20 @@ input, select {
 
 .receipt-row:last-child { border-bottom: none; }
 
+/* Extreme-clean row: company one line (truncated), date under it,
+   total right-aligned. Never a paragraph. */
+.rr-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.rr-main strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .rr-main small {
   display: block;
   color: #7a7a7a;
@@ -201,7 +216,14 @@ input, select {
   font-weight: 700;
   color: var(--teal);
   white-space: nowrap;
-  margin-left: 10px;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.merchant-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .total {
