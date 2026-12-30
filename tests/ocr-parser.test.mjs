@@ -156,6 +156,46 @@ check('title-case merchant', [
 ], { merchant: 'Corner Cafe', amount: 5.98 });
 
 
+// Total-amount tiers (Clare, Dec 30, 2026): the Amazon slip's $20.21 was
+// only the shipment total; the real order total was $36 and change.
+// A labelled order/grand total must win over a shipment total.
+check('Amazon shipment total vs order total -> order total', [
+  'Order ID 111-5449334-7115469',
+  'Good to Great: Why Some Companies Make the Leap',
+  'Subtotal 18.58',
+  'Tax 1.63',
+  'Shipment total 20.21',
+  'Order total 36.47',
+  '12/28/2026 5:00 PM',
+  'Returns: amazon.com/returns',
+], { merchant: 'Amazon', amount: 36.47, date: '2026-12-28' });
+
+// Same, order total printed first and split onto its own line
+// (label and amount in separate columns).
+check('Amazon grand total split-line beats shipment total', [
+  'Grand total',
+  '36.47',
+  'Shipment total 20.21',
+  'Total before tax 34.84',
+  'amazon.com',
+], { merchant: 'Amazon', amount: 36.47 });
+
+// Total due also outranks a partial shipment total.
+check('total due beats shipment total', [
+  'Shipment total 20.21',
+  'Total due 36.47',
+], { amount: 36.47 });
+
+// Wendy's classic layout still picks the real total over subtotal+tax.
+check("Wendy's subtotal/tax/total same-line", [
+  "Wendy's Restaurant #00010874",
+  '12/19/2026 1:53 PM',
+  'Subtotal 9.38',
+  'Tax 0.82',
+  'Total 10.20',
+], { amount: 10.2, tax: 0.82, date: '2026-12-19' });
+
+
 // Extreme-clean display (Dec 30, 2026): old saved garbage-paragraph
 // company names clean up; uncleanable -> '' (UI shows "Receipt").
 function checkClean(name, raw, expected) {
