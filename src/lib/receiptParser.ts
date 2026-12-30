@@ -95,8 +95,19 @@ function moneyNearLabel(lines: string[], i: number): number | null {
 const NON_MONEY_TOTAL =
   /\btotal\s*(items?|qty|quantity|count|savings?|discounts?|points?|rewards?|weight|pieces?|units?)\b/i;
 const SUBTOTAL_LABEL = /\bsub\s*-?\s*total\b/i;
+// Partial totals are never the amount paid when a real total exists:
+// Amazon slips print a "Shipment total" ($20.21) for one box while the
+// order itself was $36 and change (Clare, Dec 30, 2026).
+const PARTIAL_TOTAL_LABEL =
+  /\b(shipment\s+total|total\s+for\s+this\s+(shipment|package|box)|items?\s+total|merchandise\s+total|products?\s+total|shipping\s+total|delivery\s+total|total\s+before\s+tax)\b/i;
+// Explicitly labelled whole-order totals win over every other total,
+// even when larger (order total > shipment total).
+const STRONG_TOTAL_LABEL =
+  /\b(grand\s+total|order\s+(grand\s+)?total|total\s+for\s+this\s+order|total\s+due|amount\s+due|balance\s+due|total\s+amount\s+due|total\s+charged|amount\s+charged)\b/i;
 const TOTAL_LABEL =
-  /\b(grand\s+total|total\s+due|amount\s+due|balance\s+due|total\s+amount|amount\s+paid|total\s+paid|to\s+pay|please\s+pay|puw\s+total|total)\b/i;
+  /\b(grand\s+total|order\s+total|total\s+due|amount\s+due|balance\s+due|total\s+amount|amount\s+paid|total\s+paid|to\s+pay|please\s+pay|puw\s+total|total)\b/i;
+const NOT_A_TOTAL_LABEL = new RegExp(
+  `${SUBTOTAL_LABEL.source}|${PARTIAL_TOTAL_LABEL.source}`, 'i');
 const TAX_LABEL = /\b(sales\s+tax|tax|vat|gst|hst)\b/i;
 // Lines whose decimal numbers are never the amount paid.
 const AMOUNT_EXCLUDE_LINE =
@@ -144,7 +155,12 @@ function round2(n: number): number {
 function findAmountAndTax(lines: string[]): { amount: number | null; tax: number | null } {
   const subtotal = labelledMoney(lines, SUBTOTAL_LABEL);
   let tax = labelledMoney(lines, TAX_LABEL, SUBTOTAL_LABEL);
-  let amount = labelledMoney(lines, TOTAL_LABEL, SUBTOTAL_LABEL, 'max');
+  // Tier 1: explicitly labelled grand/order/total-due. Tier 2: generic
+  // Total, with shipment/item/shipping partial totals excluded so a
+  // "Shipment total" can never beat (or stand in for) the order total.
+  const strongTotal = labelledMoney(lines, STRONG_TOTAL_LABEL, PARTIAL_TOTAL_LABEL, 'max');
+  let amount = strongTotal ??
+    labelledMoney(lines, TOTAL_LABEL, NOT_A_TOTAL_LABEL, 'max');
 
   const decimals = allDecimalAmounts(lines);
   const values = [...new Set(decimals.map((d) => round2(d.value)))];
@@ -154,7 +170,7 @@ function findAmountAndTax(lines: string[]): { amount: number | null; tax: number
   // 10.20), which also rescues split-column receipts with no usable label.
   // It also overrides a labelled amount that is really just the subtotal
   // part (grouped-column reading order can put 9.38 right after "Total").
-  {
+  if (strongTotal === null) {
     const sorted = [...values].sort((a, b) => b - a);
     outer: for (const total of sorted) {
       for (const a of values) {
@@ -181,7 +197,7 @@ function findAmountAndTax(lines: string[]): { amount: number | null; tax: number
   // Implied total/tax: subtotal known, a larger decimal exists, and the
   // difference is a plausible tax even if the tax token itself was missed
   // by OCR (e.g. ".82" dropped). Also rescues amount==subtotal mis-picks.
-  if (subtotal !== null && values.length) {
+  if (strongTotal === null && subtotal !== null && values.length) {
     const largest = Math.max(...values);
     if (largest > subtotal) {
       const diff = round2(largest - subtotal);
