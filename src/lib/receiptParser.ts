@@ -292,6 +292,12 @@ function findTime(text: string): string {
 }
 
 function findReceiptNumber(lines: string[]): string {
+  const text = lines.join('\n');
+  // Amazon order IDs have a fixed shape (111-5449334-7115469) and OCR often
+  // splits the "Order ID" label onto another line/column, so match the
+  // shape anywhere first.
+  const amazon = text.match(/\b\d{3}-\d{7}-\d{7}\b/);
+  if (amazon) return amazon[0];
   const patterns = [
     /(?:receipt|invoice|order|transaction|ref(?:erence)?|check|bill)\s*(?:no\.?|number|#|id)?\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9\-]{3,})/i,
     /(?:no\.?|#)\s*([A-Za-z0-9][A-Za-z0-9\-]{4,})/i,
@@ -314,18 +320,58 @@ function findCurrency(text: string): string {
   return 'USD';
 }
 
+// Known merchants detectable anywhere on the slip (packing slips put the
+// name in a footer/returns URL, not at the top).
+const KNOWN_MERCHANTS: [RegExp, string][] = [
+  [/amazon\.(com|ca|co\.uk|de|fr|it|es|in|com\.au|co\.jp)\b|\bamazon\b/i, 'Amazon'],
+  [/walmart\.com|\bwalmart\b/i, 'Walmart'],
+  [/target\.com|\btarget\b/i, 'Target'],
+  [/costco\.com|\bcostco\b/i, 'Costco'],
+  [/bestbuy\.com|\bbest buy\b/i, 'Best Buy'],
+  [/ebay\.com|\bebay\b/i, 'eBay'],
+];
+
+// A line that is a code/barcode/carton label, never a shop name:
+// "0/NBBKQDzGc/-1 of 1-//DX7-CART-B/next..." (Clare's Amazon slip,
+// Dec 29, 2026). Blank merchant beats garbage merchant.
+function isCodeLikeLine(line: string): boolean {
+  if (/\//.test(line)) return true;                       // slashes = codes/paths
+  if (/\b(cart|carton|pkg|tracking|barcode|returns?|www\.|https?:|\.com\b|\.net\b)/i.test(line)) return true;
+  if (/\b\d+\s+of\s+\d+\b/i.test(line)) return true;    // "-1 of 1"
+  const tokens = line.split(/\s+/).filter(Boolean);
+  // Long mixed-case alphanumeric token with digits = code, not a word.
+  if (tokens.some((t) => t.length >= 7 && /[A-Za-z]/.test(t) && /\d/.test(t) &&
+      /[a-z]/.test(t) && /[A-Z]/.test(t))) return true;
+  // Mostly non-letters.
+  const letters = (line.match(/[A-Za-z]/g) || []).length;
+  if (letters < line.length * 0.5) return true;
+  // No vowel in a long token = consonant-code gibberish.
+  if (tokens.some((t) => t.length >= 6 && !/[aeiouAEIOU]/.test(t))) return true;
+  return false;
+}
+
 function findMerchant(lines: string[]): string {
+  const text = lines.join('\n');
+  for (const [re, name] of KNOWN_MERCHANTS) {
+    if (re.test(text)) return name;
+  }
   // The shop name is almost always one of the first lines: skip lines that are
-  // mostly numbers, addresses, or phone numbers.
-  for (const raw of lines.slice(0, 6)) {
+  // mostly numbers, addresses, phone numbers, or codes. Prefer a clean
+  // title-case line; if none in the first lines, leave blank.
+  const candidates: string[] = [];
+  for (const raw of lines.slice(0, 8)) {
     const line = raw.trim();
-    if (line.length < 2) continue;
+    if (line.length < 2 || line.length > 60) continue;
     if (/^[\d\s\-+().]+$/.test(line)) continue;              // phone / numbers only
     if (/\b(st|street|ave|avenue|rd|road|blvd|suite|ste|floor)\b/i.test(line)) continue;
     if (/\b(tel|phone|www\.|http|@)/i.test(line)) continue;
-    return line;
+    if (isCodeLikeLine(line)) continue;
+    if (/\b(total|subtotal|tax|amount|order|receipt|invoice|date|ship|deliver|qty|item)\b/i.test(line)) continue;
+    candidates.push(line);
   }
-  return '';
+  // Title-case / capitalised words first (shop names), else first candidate.
+  const titled = candidates.find((l) => /^[A-Z][A-Za-z'&.\-]*(\s+[A-Z0-9][A-Za-z'&.\-]*)*$/.test(l));
+  return titled || candidates[0] || '';
 }
 
 export function parseReceipt(lines: string[], now: Date = new Date()): ParsedReceipt {
