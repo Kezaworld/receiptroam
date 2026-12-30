@@ -120,4 +120,39 @@ check('spaces in amounts', ['Cafe','Subtotal 9 . 38','Tax 0 . 82','Total $ 10 . 
 check('row-joined labels', ["Wendy's Restaurant",'Total Items 2','Tax  0.82','PUW Total  10.20'], {amount:10.2,tax:0.82});
 check('implausible tax neighbour corrected', ['Cafe','Subtotal 9.38','Tax','9.38','Total 10.20'], {amount:10.2,tax:0.82});
 
+
+// Clare's Amazon packing slip, Samsung v1 Dec 29, 2026: amount/tax/date
+// were right, shop filled with barcode garbage, order number blank.
+check('Amazon packing slip (rotated/code lines first)', [
+  '0/NBBKQDzGc/-1 of 1-//DX7-CART-B/next',
+  'Order ID 111-5449334-7115469',
+  'Good to Great: Why Some Companies Make the Leap',
+  'Subtotal 18.58',
+  'Tax 1.63',
+  'Total 20.21',
+  '12/28/2026 5:00 PM',
+  'Returns: amazon.com/returns',
+], { merchant: 'Amazon', receiptNumber: '111-5449334-7115469', amount: 20.21, tax: 1.63, date: '2026-12-28' });
+
+// Order label split from number by column reading order.
+check('Amazon order number shape anywhere', [
+  'Packing Slip',
+  '111-5449334-7115469',
+  'Order ID',
+  'Total 20.21',
+], { receiptNumber: '111-5449334-7115469', amount: 20.21 });
+
+// Code-only top lines: merchant blank, never garbage.
+check('barcode garbage never merchant', [
+  'X7K9/QP2M-3 of 4-CART-A',
+  '12/28/2026',
+  'Total 9.99',
+], { merchant: '', amount: 9.99 });
+
+// Clean title-case shop still wins.
+check('title-case merchant', [
+  'Corner Cafe',
+  'Total 5.98',
+], { merchant: 'Corner Cafe', amount: 5.98 });
+
 console.log(`\n${passed} tests passed`);
