@@ -246,13 +246,13 @@ export default function App() {
         <section className="card">
           <h2>ReceiptRoam membership</h2>
           <p>ReceiptRoam is a membership app. Your first month is free for everyone. After that, membership is {PREMIUM_PRICES.monthly}, or {PREMIUM_PRICES.yearly}, to keep using ReceiptRoam. Nothing is free after the first month.</p>
-          <p>Tap a plan to start your free month. You can cancel anytime in your App Store account settings.</p>
+          <p>Tap a plan to start your free month. {Capacitor.getPlatform() === 'android' ? 'You can cancel anytime in Google Play.' : 'You can cancel anytime in your App Store account settings.'}</p>
           <div className="row">
             <button className="btn" onClick={async () => { if (await purchase(PRODUCT_IDS.monthly)) setEntitled(true); }}>Monthly — $4.99, first month free</button>
             <button className="btn" onClick={async () => { if (await purchase(PRODUCT_IDS.yearly)) setEntitled(true); }}>Yearly — $49, first month free</button>
             <button className="btn ghost" onClick={async () => { if (await restorePurchases()) setEntitled(true); else flash('No membership found to restore.'); }}>Restore purchases</button>
           </div>
-          <p className="hint">Membership is billed through the App Store. Subscriptions renew automatically unless cancelled in your App Store account settings. If you already subscribed on another device, tap “Restore purchases.”</p>
+          <p className="hint">{Capacitor.getPlatform() === 'android' ? 'Membership is billed through Google Play. Subscriptions renew automatically unless cancelled in Google Play.' : 'Membership is billed through the App Store. Subscriptions renew automatically unless cancelled in your App Store account settings.'} If you already subscribed on another device, tap “Restore purchases.”</p>
           <p className="hint"><a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a> · <a href={TERMS_URL} target="_blank" rel="noreferrer">Terms of Use (EULA)</a></p>
           {notice && <p className="notice">{notice}</p>}
         </section>
@@ -383,7 +383,7 @@ function PremiumSection({ flash }: { flash: (m: string) => void }) {
         <button className="btn ghost" onClick={async () => { if (await purchase(PRODUCT_IDS.yearly)) flash('Yearly plan active.'); }}>Yearly — $49</button>
         <button className="btn ghost" onClick={async () => { if (await restorePurchases()) flash('Membership restored.'); else flash('No membership found to restore.'); }}>Restore purchases</button>
       </div>
-      <p className="hint">Premium is billed through the App Store. Subscriptions renew automatically unless cancelled in your App Store account settings.</p>
+      <p className="hint">{Capacitor.getPlatform() === 'android' ? 'Premium is billed through Google Play. Subscriptions renew automatically unless cancelled in Google Play.' : 'Premium is billed through the App Store. Subscriptions renew automatically unless cancelled in your App Store account settings.'}</p>
       <p className="hint"><a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a> · <a href={TERMS_URL} target="_blank" rel="noreferrer">Terms of Use (EULA)</a></p>
     </section>
   );

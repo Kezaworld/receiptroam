@@ -1,15 +1,16 @@
 {
   "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/camera": "^7.0.0",
     "@capacitor/core": "^7.0.0",
+    "@capacitor/filesystem": "^7.0.0",
     "@capacitor/ios": "^7.6.10",
     "@capacitor/preferences": "^7.0.4",
+    "@capacitor/share": "^7.0.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "@capacitor/camera": "^7.0.0",
-    "@capacitor/filesystem": "^7.0.0",
-    "@capacitor/share": "^7.0.0"
+    "react-dom": "^18.3.1"
   },
-  "description": "ReceiptRoam \u2014 travel receipt app. Scan receipts, search by shop name or receipt number, trips and monthly totals, Excel export, download and print. On-device storage only (Capacitor Preferences + Filesystem on iOS, localStorage fallback on web). OCR runs on-device with Apple Vision. StoreKit 2 layer ready for the native build.",
+  "description": "ReceiptRoam — travel receipt app. Scan receipts, search by shop name or receipt number, trips and monthly totals, Excel export, download and print. On-device storage only (Capacitor Preferences + Filesystem on iOS, localStorage fallback on web). OCR runs on-device with Apple Vision. StoreKit 2 layer ready for the native build.",
   "devDependencies": {
     "@capacitor/cli": "^7.0.0",
     "@types/react": "^18.3.3",

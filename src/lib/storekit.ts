@@ -42,6 +42,9 @@ export async function restorePurchases(): Promise<boolean> {
 }
 
 export async function checkEntitlement(): Promise<{ active: boolean; productId?: string }> {
+  // Preview builds only (VITE_RECEIPTROAM_PREVIEW=1): unlocked for Clare's testing.
+  // Must NEVER be set in a store release build.
+  if (import.meta.env.VITE_RECEIPTROAM_PREVIEW === '1') return { active: true };
   if (!Capacitor.isNativePlatform()) return { active: true }; // web preview: unlocked
   return StoreKit.getEntitlement();
 }

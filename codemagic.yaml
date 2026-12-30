@@ -250,3 +250,58 @@ workflows:
         auth: integration
         submit_to_testflight: true
         submit_to_app_store: false
+
+  android-preview-apk:
+    name: ReceiptRoam Android preview APK (Clare testing, preview unlock)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      java: 21
+      vars:
+        VITE_RECEIPTROAM_PREVIEW: "1"
+    scripts:
+      - name: Install dependencies
+        script: |
+          npm ci
+      - name: Receipt parser tests
+        script: |
+          npm test
+      - name: Build web bundle (preview unlock) and sync Android
+        script: |
+          npm run build
+          npx cap sync android
+      - name: Guard checks (no cross-app branding)
+        script: |
+          set -e
+          test -f android/app/src/main/java/com/receiptroam/app/ReceiptRoamOCRPlugin.java
+          test -f android/app/src/main/java/com/receiptroam/app/ReceiptRoamStoreKitPlugin.java
+          grep -q "com.receiptroam.app" android/app/build.gradle
+          grep -q "text-recognition" android/app/build.gradle
+          ! grep -ri "allinview" src android/app/src/main || (echo "ALLINVIEW LEFTOVER FOUND" && exit 1)
+          echo "Guard OK"
+      - name: Build debug APK
+        script: |
+          cd android && ./gradlew assembleDebug
+    artifacts:
+      - android/app/build/outputs/apk/debug/*.apk
+
+  android-release-aab:
+    name: ReceiptRoam Android release AAB (unsigned, do not submit yet)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      java: 21
+    scripts:
+      - name: Install dependencies
+        script: |
+          npm ci
+      - name: Build web bundle (NO preview flag) and sync Android
+        script: |
+          npm run build
+          npx cap sync android
+          ! grep -rq "VITE_RECEIPTROAM_PREVIEW=1" dist || (echo "PREVIEW FLAG IN RELEASE" && exit 1)
+      - name: Build release AAB
+        script: |
+          cd android && ./gradlew bundleRelease
+    artifacts:
+      - android/app/build/outputs/bundle/release/*.aab
