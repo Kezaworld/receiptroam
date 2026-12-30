@@ -210,4 +210,52 @@ checkClean('clean company kept', 'Corner Cafe', 'Corner Cafe');
 checkClean('long sentence no merchant -> blank',
   'Thank you for shopping with us today please come back again soon and tell all of your friends about our wonderful store specials', '');
 
+// v7 (Clare device test Dec 30, 2026): re-scan still picked the $20.21
+// shipment total over "Paid via Credit/Debit" $36.51, and filled today
+// instead of "Your order of December 28, 2026".
+check('Amazon Paid via Credit/Debit + order-of date (v7)', [
+  '0/NBBKQDzGc/-1 of 1-//DX7-CART-B/next',
+  'Your order of December 28, 2026 (Order ID 111-5449334-7115469)',
+  'Good to Great: Why Some Companies Make the Leap',
+  'Shipment total 20.21',
+  'Paid via Credit/Debit $36.51',
+  'Expected Delivery Date Mon 12/28/2026',
+  'Returns: amazon.com/returns',
+], { merchant: 'Amazon', amount: 36.51, date: '2026-12-28' });
+
+// Paid-via amount split onto the neighbouring line (right column).
+check('Paid via amount on next line beats shipment total', [
+  'Shipment total 20.21',
+  'Paid via Credit/Debit',
+  '36.51',
+  'amazon.com',
+], { merchant: 'Amazon', amount: 36.51 });
+
+// Payment total / charged-to wordings are tier 1 too.
+check('payment total beats shipment total', [
+  'Shipment total 20.21',
+  'Payment total 36.51',
+], { amount: 36.51 });
+check('charged to beats shipment total', [
+  'Shipment total 20.21',
+  'Charged to Visa ****1234 36.51',
+], { amount: 36.51 });
+
+// Order date wins over an earlier expected-delivery date, and long-month
+// OCR variants (no space after comma, ordinal) still parse — never today.
+check('order date beats earlier delivery date', [
+  'Expected delivery January 2, 2027',
+  'Order date: December 28,2026',
+  'Total 36.51',
+], { amount: 36.51, date: '2026-12-28' });
+check('your order of ordinal long date', [
+  'Your order of December 28th, 2026',
+  'Total 36.51',
+], { date: '2026-12-28' });
+check('date of purchase phrase', [
+  'Date of purchase 12/28/2026',
+  'Expected Delivery Date 01/02/2027',
+  'Total 36.51',
+], { date: '2026-12-28' });
+
 console.log(`\n${passed} tests passed`);
