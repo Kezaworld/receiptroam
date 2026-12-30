@@ -365,7 +365,7 @@ export default function App() {
         <section className="card">
           <h2>Help</h2>
           <ul className="help">
-            <li>Tap Scan, take the photo, check what the app read, then tap Save.</li>
+            <li>Tap Scan receipt, point camera at receipt — total, business and date fill automatically. Or tap Upload receipt photo to pick one you already took. Check, then tap Save.</li>
             <li>Find any receipt by typing the shop name or the receipt number.</li>
             <li>Create a trip once — receipts with dates inside the trip land in it by themselves.</li>
             <li>Privacy policy: <a href={PRIVACY_URL} target="_blank" rel="noreferrer">ReceiptRoam Privacy Policy</a>. Terms of use: <a href={TERMS_URL} target="_blank" rel="noreferrer">{TERMS_LABEL}</a>. Support: <a href={SUPPORT_URL} target="_blank" rel="noreferrer">ReceiptRoam Support</a>.</li>
@@ -417,9 +417,10 @@ function HomeScreen(props: {
   return (
     <main>
       <button className="search-box" onClick={props.onSearch}>Receipt number or shop name</button>
-      <button className="btn big" onClick={props.onScan} disabled={props.busy}>{props.busy ? 'Opening camera…' : 'Scan a receipt'}</button>
+      <button className="btn big" onClick={props.onScan} disabled={props.busy}>{props.busy ? 'Opening camera…' : '📷 Scan receipt'}</button>
+      <p className="hint">Point camera at receipt — total, business and date fill automatically.</p>
+      <button className="btn" onClick={props.onUpload} disabled={props.busy}>Upload receipt photo</button>
       <div className="row">
-        <button className="btn ghost" onClick={props.onUpload}>Upload a photo</button>
         <button className="btn ghost" onClick={props.onManual}>Type it in</button>
       </div>
       <section className="card">
