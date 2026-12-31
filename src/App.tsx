@@ -445,7 +445,7 @@ export default function App() {
         <CollapsibleCard title="Help">
           <ul className="help">
             <li>Tap Scan receipt, point camera at receipt — total, business and date fill automatically. Or tap Upload receipt photo to pick one you already took. Check, then tap Save.</li>
-            <li>Find any receipt by typing the company name.</li>
+            <li>Find any receipt by company name, or start typing a trip name and tap the suggestion.</li>
             <li>Trips: tap a trip, then Add receipt to scan, upload, type, or pick a receipt you already saved. Edit or delete a trip on its page — deleting a trip never deletes receipts.</li>
             <li>Privacy policy: <a href={PRIVACY_URL} target="_blank" rel="noreferrer">ReceiptRoam Privacy Policy</a>. Terms of use: <a href={TERMS_URL} target="_blank" rel="noreferrer">{TERMS_LABEL}</a>. Support: <a href={SUPPORT_URL} target="_blank" rel="noreferrer">ReceiptRoam Support</a>.</li>
           </ul>
@@ -528,7 +528,7 @@ function HomeScreen(props: {
   const visibleLatest = showAllLatest ? allReceipts : allReceipts.slice(0, 3);
   return (
     <main>
-      <button className="search-box" onClick={props.onSearch}>Company name</button>
+      <button className="search-box" onClick={props.onSearch}>Company or trip name</button>
       <button className="btn big" onClick={props.onScan} disabled={props.busy}>{props.busy ? (props.busyLabel || 'Working…') : '📷 Scan receipt'}</button>
       <p className="hint">Point camera at receipt — total, business and date fill automatically.</p>
       <button className="btn" onClick={props.onUpload} disabled={props.busy}>Upload receipt photo</button>
@@ -886,24 +886,81 @@ function SearchScreen(props: {
   onOpen: (id: string) => void;
 }) {
   const [q, setQ] = useState('');
+  const [tripQ, setTripQ] = useState('');
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const [tripFocused, setTripFocused] = useState(false);
   const [minAmount, setMinAmount] = useState('');
   const [month, setMonth] = useState('');
+  // v21: trip suggestions — typing the first letters pops up trips whose
+  // name (or a word in it, e.g. a place) starts with those letters.
+  const tripSuggestions = useMemo(() => {
+    const needle = tripQ.trim().toLowerCase();
+    if (!needle || selectedTripId) return [];
+    return props.data.trips.filter((t) =>
+      t.name.toLowerCase().split(/\s+/).some((word) => word.startsWith(needle)) ||
+      t.name.toLowerCase().startsWith(needle),
+    ).slice(0, 6);
+  }, [props.data.trips, tripQ, selectedTripId]);
   const results = useMemo(() => {
     const needle = q.trim().toLowerCase();
+    const tripNeedle = tripQ.trim().toLowerCase();
     const min = parseFloat(minAmount);
     return props.data.receipts.filter((r) => {
       if (needle && !(cleanMerchantName(r.merchant) || 'Receipt').toLowerCase().includes(needle)) return false;
+      if (selectedTripId) {
+        if (r.tripId !== selectedTripId) return false;
+      } else if (tripNeedle) {
+        const trip = props.data.trips.find((t) => t.id === r.tripId);
+        if (!trip) return false;
+        const name = trip.name.toLowerCase();
+        if (!name.startsWith(tripNeedle) && !name.split(/\s+/).some((w) => w.startsWith(tripNeedle))) return false;
+      }
       if (Number.isFinite(min) && r.amount < min) return false;
       if (month && monthKey(r.date) !== month) return false;
       return true;
     });
-  }, [props.data, q, minAmount, month]);
+  }, [props.data, q, tripQ, selectedTripId, minAmount, month]);
   return (
     <main>
       <section className="card">
         <button className="btn ghost small back-btn" onClick={props.onBack}>← Back</button>
         <h2>Find a receipt</h2>
         <label>Company name<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Starbucks" autoFocus /></label>
+        <div className="trip-search">
+          <label>Trip name
+            <input
+              value={tripQ}
+              onChange={(e) => { setTripQ(e.target.value); setSelectedTripId(null); }}
+              onFocus={() => setTripFocused(true)}
+              onBlur={() => window.setTimeout(() => setTripFocused(false), 150)}
+              placeholder="Start typing a trip, e.g. Ha"
+              autoComplete="off"
+            />
+          </label>
+          {tripFocused && tripSuggestions.length > 0 && (
+            <div className="trip-suggestions">
+              {tripSuggestions.map((t) => {
+                const count = props.data.receipts.filter((r) => r.tripId === t.id).length;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="trip-suggestion"
+                    onClick={() => { setSelectedTripId(t.id); setTripQ(t.name); setTripFocused(false); }}
+                  >
+                    <strong>{t.name}</strong>
+                    <small>{t.startDate} → {t.endDate} · {count} receipt{count === 1 ? '' : 's'}</small>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {(tripQ || selectedTripId) && (
+            <button type="button" className="btn ghost small" onClick={() => { setTripQ(''); setSelectedTripId(null); }}>
+              Clear trip
+            </button>
+          )}
+        </div>
         <div className="row">
           <label>Amount over<input inputMode="decimal" value={minAmount} onChange={(e) => setMinAmount(e.target.value)} /></label>
           <label>Month<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>

@@ -202,6 +202,32 @@ input, select {
   cursor: pointer;
 }
 
+/* v21: trip-name suggestions under the Find search field */
+.trip-search { position: relative; }
+.trip-suggestions {
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+  margin: -4px 0 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.10);
+}
+.trip-suggestion {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: #fff;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 14px;
+  cursor: pointer;
+  font-size: 16px;
+  color: var(--ink);
+}
+.trip-suggestion:last-child { border-bottom: none; }
+.trip-suggestion strong { display: block; }
+.trip-suggestion small { display: block; color: #7a7a7a; font-size: 13px; margin-top: 2px; }
+
 .receipt-row {
   display: flex;
   justify-content: space-between;
