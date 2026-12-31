@@ -9,7 +9,8 @@ import { Capacitor } from '@capacitor/core';
 import type { Receipt, ReceiptRoamData, Trip } from './lib/types';
 import { CATEGORIES, newId } from './lib/types';
 import { loadData, saveData, savePhoto, loadPhoto, deletePhoto } from './lib/store';
-import { recognizeReceipt, parseReceipt } from './lib/ocr';
+import { recognizeReceipt, parseReceipt, scanDocumentPhoto } from './lib/ocr';
+import receiptRoamLogo from './assets/receiptroam-logo.png';
 import { cleanMerchantName } from './lib/receiptParser';
 import { PRODUCT_IDS, PREMIUM_PRICES, purchase, restorePurchases, checkEntitlement } from './lib/storekit';
 import { exportCsv, exportAllZip, shareReceiptPhoto, printReceipt } from './lib/export';
@@ -122,13 +123,24 @@ export default function App() {
   const startScan = async (source: CameraSource) => {
     try {
       setBusy(true);
-      const photo = await Camera.getPhoto({
-        quality: 90,
-        allowEditing: false,
-        resultType: CameraResultType.Base64,
-        source,
-      });
-      const base64 = photo.base64String ?? null;
+      // Scan receipt = document scanner first (frames/crops just the
+      // receipt, straightens it); plain camera only as fallback.
+      // Upload receipt photo keeps the photo picker.
+      let base64: string | null = null;
+      if (source === CameraSource.Camera) {
+        const scanned = await scanDocumentPhoto();
+        if (scanned === 'cancelled') return;
+        base64 = scanned;
+      }
+      if (!base64) {
+        const photo = await Camera.getPhoto({
+          quality: 90,
+          allowEditing: false,
+          resultType: CameraResultType.Base64,
+          source,
+        });
+        base64 = photo.base64String ?? null;
+      }
       let lines: string[] = [];
       if (base64) {
         try {
@@ -259,7 +271,7 @@ export default function App() {
   if (!entitled) {
     return (
       <div className="app">
-        <header className="brand"><h1>ReceiptRoam</h1><p>Scan it. Find it. Done.</p></header>
+        <header className="brand"><img className="brand-logo" src={receiptRoamLogo} alt="ReceiptRoam logo" /><h1>ReceiptRoam</h1><p>Scan it. Find it. Done.</p></header>
         <section className="card">
           <h2>ReceiptRoam membership</h2>
           <p>ReceiptRoam is a membership app. Your first month is free for everyone. After that, membership is {PREMIUM_PRICES.monthly}, or {PREMIUM_PRICES.yearly}, to keep using ReceiptRoam. Nothing is free after the first month.</p>
@@ -280,6 +292,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="brand">
+        <img className="brand-logo" src={receiptRoamLogo} alt="ReceiptRoam logo" />
         <h1>ReceiptRoam</h1>
         <p>Scan it. Find it. Done.</p>
       </header>
