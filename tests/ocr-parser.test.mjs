@@ -258,4 +258,39 @@ check('date of purchase phrase', [
   'Total 36.51',
 ], { date: '2026-12-28' });
 
+// v8 (Clare device video Dec 30, 2026): slip scanned SIDEWAYS. Date was
+// right, company blank (amazon.com logo vertical), total still $20.21 —
+// labels and amounts arrived as detached columns, so "Paid via" sat next
+// to the shipment amount and $36.51 was lines away. No typing allowed.
+check('rotated Amazon detached columns (v8)', [
+  'Your order of December 28, 2026 (Order ID 111-5449334-7115469)',
+  'Shipment total',
+  'Paid via Credit/Debit',
+  '20.21',
+  '36.51',
+  'a m a z o n . c o m',
+], { merchant: 'Amazon', amount: 36.51, date: '2026-12-28' });
+
+// Amount column first, labels after; m->rn OCR variant of the logo.
+check('rotated Amazon amounts-first, arnazon logo (v8)', [
+  '36.51',
+  '20.21',
+  'Shipment total',
+  'Paid via Credit/Debit',
+  'Your order of December 28, 2026',
+  'arnazon.com/returns',
+], { merchant: 'Amazon', amount: 36.51, date: '2026-12-28' });
+
+// Upside-down logo text and o->0 variant still name the company.
+check('amaz0n logo variant (v8)', [
+  'amaz0n.com',
+  'Paid via Credit/Debit',
+  '20.21',
+  '36.51',
+], { merchant: 'Amazon', amount: 36.51 });
+check('nozama upside-down logo (v8)', [
+  'nozama',
+  'Total 12.40',
+], { merchant: 'Amazon', amount: 12.40 });
+
 console.log(`\n${passed} tests passed`);
