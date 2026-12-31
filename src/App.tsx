@@ -263,10 +263,14 @@ export default function App() {
     };
     update({ ...data, receipts: [receipt, ...data.receipts] });
     flash('Receipt saved.');
+    // v13 (Clare, Dec 30, 2026): Save closes/clears the form and returns
+    // to the top of Home (monthly total + latest receipts). Save + scan
+    // another also leaves the form first, so cancelling the scanner
+    // lands on Home, not back on the saved receipt's form.
+    setScreen({ name: 'home' });
+    window.scrollTo(0, 0);
     if (scanAnother) {
       void startScan(CameraSource.Camera);
-    } else {
-      setScreen({ name: 'receipt', id });
     }
   };
 
