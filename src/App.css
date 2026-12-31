@@ -146,6 +146,14 @@ body {
   background: #b3261e;
 }
 
+/* v18: Back buttons light red so they are easy to see */
+.btn.back-btn {
+  background: #fde3e0;
+  color: #7a1f1a;
+  border: 1.5px solid #d9534f;
+  font-weight: 700;
+}
+
 .btn.small {
   flex: none;
   font-size: 14px;

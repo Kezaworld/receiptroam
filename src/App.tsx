@@ -624,12 +624,12 @@ function ReceiptScreen(props: {
     if (r?.imagePath) void loadPhoto(r.imagePath).then(setPhoto);
   }, [r?.imagePath]);
   if (!r) {
-    return <main><section className="card"><p>This receipt is gone.</p><button className="btn" onClick={props.onBack}>Back</button></section></main>;
+    return <main><section className="card"><p>This receipt is gone.</p><button className="btn back-btn" onClick={props.onBack}>Back</button></section></main>;
   }
   return (
     <main>
       <section className="card">
-        <button className="btn ghost small" onClick={props.onBack}>← Back</button>
+        <button className="btn ghost small back-btn" onClick={props.onBack}>← Back</button>
         {photo && <img className="receipt-photo" src={photo} alt="Receipt" />}
         <h2 className="merchant-title">{cleanMerchantName(r.merchant) || 'Receipt'}</h2>
         <p className="total">{fmtMoney(r.amount, r.currency)}</p>
@@ -675,7 +675,7 @@ function TripsScreen(props: {
         title={`Trips (${props.data.trips.length})`}
         collapsed={tripsCollapsed}
         onCollapsedChange={setTripsCollapsed}
-        before={<button className="btn ghost small" onClick={props.onBack}>← Back</button>}
+        before={<button className="btn ghost small back-btn" onClick={props.onBack}>← Back</button>}
       >
         <p className="hint">Tap a trip to add receipts, edit it, or delete it.</p>
         {props.data.trips.length === 0 && <p>No trips yet. Open New trip below to create one — receipts with dates inside the trip land in it by themselves.</p>}
@@ -737,7 +737,7 @@ function TripScreen(props: {
   const [end, setEnd] = useState('');
   const [kind, setKind] = useState<'leisure' | 'business'>('leisure');
   const [showExisting, setShowExisting] = useState(false);
-  if (!t) return <main><section className="card"><p>This trip is gone.</p><button className="btn" onClick={props.onBack}>Back</button></section></main>;
+  if (!t) return <main><section className="card"><p>This trip is gone.</p><button className="btn back-btn" onClick={props.onBack}>Back</button></section></main>;
   const sorted = [...props.receipts].sort((a, b) => a.date.localeCompare(b.date));
   const totals = totalsByCurrency(sorted);
   const others = props.allReceipts.filter((r) => r.tripId !== t.id);
@@ -745,7 +745,7 @@ function TripScreen(props: {
   return (
     <main>
       <section className="card">
-        <button className="btn ghost small" onClick={props.onBack}>← Trips</button>
+        <button className="btn ghost small back-btn" onClick={props.onBack}>← Trips</button>
         <h2>{t.name}</h2>
         <p className="hint">{t.startDate} → {t.endDate} · {t.kind === 'business' ? 'Business' : 'Leisure'} · {sorted.length} receipt{sorted.length === 1 ? '' : 's'}</p>
         {totals.map(([c, v]) => <p key={c} className="total">{fmtMoney(v, c)}</p>)}
@@ -841,7 +841,7 @@ function MonthsScreen(props: {
   return (
     <main>
       <section className="card">
-        <button className="btn ghost small" onClick={props.onBack}>← Back</button>
+        <button className="btn ghost small back-btn" onClick={props.onBack}>← Back</button>
         <h2>Months</h2>
         {months.length === 0 && <p>No receipts yet.</p>}
         {months.map(([key, rs]) => (
@@ -868,7 +868,7 @@ function MonthScreen(props: {
   return (
     <main>
       <section className="card">
-        <button className="btn ghost small" onClick={props.onBack}>← Months</button>
+        <button className="btn ghost small back-btn" onClick={props.onBack}>← Months</button>
         <h2>{monthLabel(props.monthKey)}</h2>
         {totals.map(([c, v]) => <p key={c} className="total">{fmtMoney(v, c)}</p>)}
         <div className="row">
@@ -902,7 +902,7 @@ function SearchScreen(props: {
   return (
     <main>
       <section className="card">
-        <button className="btn ghost small" onClick={props.onBack}>← Back</button>
+        <button className="btn ghost small back-btn" onClick={props.onBack}>← Back</button>
         <h2>Find a receipt</h2>
         <label>Company name<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Starbucks" autoFocus /></label>
         <div className="row">
