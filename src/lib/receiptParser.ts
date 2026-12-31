@@ -48,6 +48,9 @@ export function normalizeMoneyText(line: string): string {
   t = t.replace(/(?<=\d)[lI|](?=[\d.])/g, '1');
   t = t.replace(/(\d)\s*,\s*(\d{2})\b(?!\d)/g, '$1.$2'); // 10,20 not 1,200.00
   t = t.replace(/(\d)\s*\.\s*(\d{2})\b/g, '$1.$2');
+  // OCR dropped the dot: "$36 51" -> "$36.51" (only with a currency sign,
+  // so plain "36 51" quantities/dates are untouched here).
+  t = t.replace(/([$€£¥₹])\s*(\d+)\s+(\d{2})\b/g, '$1$2.$3');
   t = t.replace(/(^|\s)\.\s*(\d{2})\b/g, '$10.$2'); // .82 -> 0.82
   return t;
 }
@@ -69,6 +72,9 @@ function moneyTokens(line: string): number[] {
 // A line that is only a money amount (the right-hand column Vision split
 // off), e.g. "10.20", "$10.20", "0.82".
 function standaloneMoney(line: string): number | null {
+  // A lone "36 51" line is a detached amount column with the dot dropped.
+  const spaced = line.trim().match(/^-?(\d+)\s+(\d{2})$/);
+  if (spaced) return parseFloat(`${spaced[1]}.${spaced[2]}`);
   const t = normalizeMoneyText(line.trim()).replace(/^[$€£¥₹]\s*/, '').replace(/\s/g,'');
   if (!/^-?\d{1,3}(?:,\d{3})*\.\d{2}$/.test(t) && !/^-?\d+\.\d{2}$/.test(t)) return null;
   const n = parseFloat(t.replace(/,/g, ''));
@@ -182,6 +188,37 @@ function findAmountAndTax(lines: string[]): { amount: number | null; tax: number
     } else if (standalone.length === 1 && strongTotal === null) {
       strongTotal = standalone[0];
     }
+  }
+  // v11 (Clare v10 device test, Dec 30, 2026): scan completed but total
+  // was still $20.21. OCR grouping can put the shipment amount on the
+  // "Paid via Credit/Debit" line itself, defeating label+neighbour logic.
+  // Rule: a paid/payment label anywhere means the amount paid is the
+  // LARGEST money amount on the receipt (paid >= any partial), excluding
+  // insurance/coverage/limit amounts ("Up to $100.00 included"), cash/
+  // change, and outliers >3x the next largest (misread tracking numbers).
+  const PAID_LABEL = /\b(paid\s+via|paid\s+with|amount\s+paid|total\s+paid|payment(\s+total|\s+amount)?|charged\s+to)\b/i;
+  const COVERAGE_LINE = /\b(insurance|coverage|limit|included|declared\s+value)\b/i;
+  if (lines.some((l) => PAID_LABEL.test(l))) {
+    const cands = new Set<number>();
+    lines.forEach((line, i) => {
+      if (COVERAGE_LINE.test(line) || AMOUNT_EXCLUDE_LINE.test(line)) return;
+      if (/@\s*\d/.test(line)) return;
+      const neighbourExcluded = [lines[i - 1], lines[i + 1]].some(
+        (l) => l && (COVERAGE_LINE.test(l) || /\b(change|cash|tender(ed)?)\b/i.test(l)) &&
+          moneyTokens(l).length === 0);
+      if (standaloneMoney(line) !== null && neighbourExcluded) return;
+      for (const n of moneyTokens(line)) if (n > 0) cands.add(round2(n));
+      const sa = standaloneMoney(line);
+      if (sa !== null && sa > 0) cands.add(round2(sa));
+      // "36 51" with the dot dropped, on a labelled line.
+      if (PAID_LABEL.test(line) || TOTAL_LABEL.test(line)) {
+        const sp = line.match(/\b(\d+)\s+(\d{2})\b/);
+        if (sp) cands.add(round2(parseFloat(`${sp[1]}.${sp[2]}`)));
+      }
+    });
+    const sorted = [...cands].sort((a, b) => b - a);
+    while (sorted.length > 1 && sorted[0] > sorted[1] * 3) sorted.shift();
+    if (sorted.length) strongTotal = sorted[0];
   }
   let amount = strongTotal ??
     labelledMoney(lines, TOTAL_LABEL, NOT_A_TOTAL_LABEL, 'max');
