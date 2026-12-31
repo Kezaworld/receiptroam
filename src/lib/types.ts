@@ -22,10 +22,10 @@ export interface Receipt {
 export type TripType = 'leisure' | 'business-trip' | 'school-expense' | 'work-trip';
 
 export const TRIP_TYPE_OPTIONS: { value: TripType; label: string }[] = [
-  { value: 'leisure', label: 'Leisure' },
   { value: 'business-trip', label: 'Business Trip' },
   { value: 'school-expense', label: 'School Expense' },
   { value: 'work-trip', label: 'Work Trip' },
+  { value: 'leisure', label: 'Leisure' },
 ];
 
 // Trips saved before v19 used 'business' — that is now Business Trip.
