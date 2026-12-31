@@ -21,6 +21,7 @@ export type { ParsedReceipt } from './receiptParser';
 interface OcrPlugin {
   recognize(options: { base64: string; singlePass?: boolean }): Promise<{ lines: string[] }>;
   scanDocument(): Promise<{ base64: string }>;
+  addListener(event: 'scanStage', cb: (e: { stage: string }) => void): Promise<{ remove: () => void }>;
 }
 
 const Ocr = registerPlugin<OcrPlugin>('ReceiptRoamOCR');
@@ -28,6 +29,9 @@ const Ocr = registerPlugin<OcrPlugin>('ReceiptRoamOCR');
 // Scanner: Clare is interacting with it (framing/cropping), so allow
 // plenty of time — but not forever.
 export const SCAN_TIMEOUT_MS = 180_000;
+// After she taps Next in the scanner, the result must arrive fast:
+// 15s post-return watchdog, then reset + plain message (v10).
+export const SCAN_RETURN_WATCHDOG_MS = 15_000;
 // OCR after the scanner: ONE pass (image already straightened) — 20s cap.
 // Upload/plain-camera photos may need the rotation loop — 40s cap
 // (native side also times out each pass individually).
@@ -77,16 +81,43 @@ export async function recognizeReceipt(
 // 'cancelled' if she backs out, 'timeout' if the scanner never returns,
 // null when unavailable (caller falls back to the plain camera).
 // iOS keeps the camera for now.
-export async function scanDocumentPhoto(): Promise<string | 'cancelled' | 'timeout' | null> {
+export async function scanDocumentPhoto(
+  onReturned?: () => void,
+): Promise<string | 'cancelled' | 'timeout' | 'error' | null> {
   if (Capacitor.getPlatform() !== 'android') return null;
+  let watchdog: number | undefined;
+  let listener: { remove: () => void } | undefined;
   try {
-    const { base64 } = await withTimeout(Ocr.scanDocument(), SCAN_TIMEOUT_MS, 'Scanner');
-    return base64 || null;
+    const scan = Ocr.scanDocument();
+    // Native fires scanStage=returned the moment the scanner activity
+    // returns: label switches to "Reading receipt…" and a 15s watchdog
+    // guarantees we never sit stuck after Next (v10 freeze fix).
+    const guarded = new Promise<{ base64: string }>((resolve, reject) => {
+      scan.then(resolve, reject);
+      Ocr.addListener('scanStage', (e) => {
+        console.log('ReceiptRoam scan stage:', e.stage);
+        if (e.stage === 'returned') {
+          onReturned?.();
+          watchdog = window.setTimeout(
+            () => reject(new TimeoutError('Scanner result')),
+            SCAN_RETURN_WATCHDOG_MS,
+          );
+        }
+      }).then((l) => { listener = l; }).catch(() => undefined);
+    });
+    const { base64 } = await withTimeout(guarded, SCAN_TIMEOUT_MS, 'Scanner');
+    console.log('ReceiptRoam scan image received, chars:', base64?.length ?? 0);
+    return base64 || 'error';
   } catch (e) {
+    console.error('ReceiptRoam scanner failed:', e);
     if (e instanceof TimeoutError) return 'timeout';
     const msg = e instanceof Error ? e.message
       : typeof (e as { message?: unknown })?.message === 'string'
         ? (e as { message: string }).message : '';
-    return /cancel/i.test(msg) ? 'cancelled' : null;
+    if (/cancel/i.test(msg)) return 'cancelled';
+    return /unavailable/i.test(msg) ? null : 'error';
+  } finally {
+    if (watchdog) window.clearTimeout(watchdog);
+    listener?.remove();
   }
 }
