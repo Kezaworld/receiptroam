@@ -445,7 +445,7 @@ export default function App() {
         <CollapsibleCard title="Help">
           <ul className="help">
             <li>Tap Scan receipt, point camera at receipt — total, business and date fill automatically. Or tap Upload receipt photo to pick one you already took. Check, then tap Save.</li>
-            <li>Find any receipt by company name, or start typing a trip name and tap the suggestion.</li>
+            <li>Find a receipt: type any part of a company or trip name, then tap the matching name that pops up.</li>
             <li>Trips: tap a trip, then Add receipt to scan, upload, type, or pick a receipt you already saved. Edit or delete a trip on its page — deleting a trip never deletes receipts.</li>
             <li>Privacy policy: <a href={PRIVACY_URL} target="_blank" rel="noreferrer">ReceiptRoam Privacy Policy</a>. Terms of use: <a href={TERMS_URL} target="_blank" rel="noreferrer">{TERMS_LABEL}</a>. Support: <a href={SUPPORT_URL} target="_blank" rel="noreferrer">ReceiptRoam Support</a>.</li>
           </ul>
@@ -886,42 +886,73 @@ function SearchScreen(props: {
   onOpen: (id: string) => void;
 }) {
   const [q, setQ] = useState('');
-  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  // v23: ONE search box, but suggestions now cover BOTH company names and
+  // trip names. Clare typed "Buena Park" and only receipts appeared below —
+  // no matching company name popped up to tap. Typing any part of a name
+  // (any word, case-insensitive) now pops up ONLY the matching company /
+  // trip names; tapping one filters strictly to that company or trip.
+  const [selected, setSelected] = useState<
+    | { kind: 'company'; name: string }
+    | { kind: 'trip'; id: string; name: string }
+    | null
+  >(null);
   const [minAmount, setMinAmount] = useState('');
   const [month, setMonth] = useState('');
-  // v22: ONE unified search. Clare typed "GA" in the company box expecting
-  // the GATRADE SHOW trip, but v21 had separate company AND trip fields, so
-  // GA only matched merchant names and found nothing. Now the same box
-  // matches company names AND trip names (case-insensitive, first letters),
-  // and trip suggestions pop up right under it as she types.
   const norm = (v: string) => v.trim().toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const tripMatches = (name: string, needle: string) => {
+  // Contains-match: every typed word must appear somewhere in the name,
+  // so "buena", "park", and "buena park" all match "CITY OF BUENA PARK".
+  const nameMatches = (name: string, needle: string) => {
+    if (!needle) return false;
     const n = norm(name);
-    return n.startsWith(needle) || n.split(' ').some((w) => w.startsWith(needle));
+    return needle.split(' ').every((w) => n.includes(w));
   };
-  const tripSuggestions = useMemo(() => {
+  const suggestions = useMemo(() => {
     const needle = norm(q);
-    if (!needle || selectedTripId) return [];
-    return props.data.trips.filter((t) => tripMatches(t.name, needle)).slice(0, 6);
-  }, [props.data.trips, q, selectedTripId]);
+    if (!needle || selected) return [];
+    const companies = new Map<string, { name: string; count: number }>();
+    for (const r of props.data.receipts) {
+      const display = cleanMerchantName(r.merchant) || 'Receipt';
+      if (!nameMatches(display, needle)) continue;
+      const key = norm(display);
+      const entry = companies.get(key);
+      if (entry) entry.count += 1;
+      else companies.set(key, { name: display, count: 1 });
+    }
+    const companyHits = [...companies.values()]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((c) => ({ kind: 'company' as const, name: c.name, count: c.count, detail: '' }));
+    const tripHits = props.data.trips
+      .filter((t) => nameMatches(t.name, needle))
+      .map((t) => ({
+        kind: 'trip' as const,
+        id: t.id,
+        name: t.name,
+        count: props.data.receipts.filter((r) => r.tripId === t.id).length,
+        detail: `${t.startDate} → ${t.endDate}`,
+      }));
+    return [...companyHits, ...tripHits].slice(0, 8);
+  }, [props.data, q, selected]);
   const results = useMemo(() => {
     const needle = norm(q);
     const min = parseFloat(minAmount);
     return props.data.receipts.filter((r) => {
-      if (needle) {
-        const merchant = norm(cleanMerchantName(r.merchant) || 'Receipt');
+      if (selected?.kind === 'company') {
+        // Strict: only receipts from the exact company she tapped.
+        if (norm(cleanMerchantName(r.merchant) || 'Receipt') !== norm(selected.name)) return false;
+      } else if (selected?.kind === 'trip') {
+        // Strict: only receipts assigned to the exact trip she tapped.
+        if (r.tripId !== selected.id) return false;
+      } else if (needle) {
         const trip = props.data.trips.find((t) => t.id === r.tripId);
-        const companyHit = merchant.includes(needle);
-        const tripHit = selectedTripId
-          ? r.tripId === selectedTripId
-          : !!trip && tripMatches(trip.name, needle);
+        const companyHit = nameMatches(cleanMerchantName(r.merchant) || 'Receipt', needle);
+        const tripHit = !!trip && nameMatches(trip.name, needle);
         if (!companyHit && !tripHit) return false;
       }
       if (Number.isFinite(min) && r.amount < min) return false;
       if (month && monthKey(r.date) !== month) return false;
       return true;
     });
-  }, [props.data, q, selectedTripId, minAmount, month]);
+  }, [props.data, q, selected, minAmount, month]);
   return (
     <main>
       <section className="card">
@@ -931,32 +962,34 @@ function SearchScreen(props: {
           <label>Company or trip name
             <input
               value={q}
-              onChange={(e) => { setQ(e.target.value); setSelectedTripId(null); }}
-              placeholder="Start typing, e.g. GA"
+              onChange={(e) => { setQ(e.target.value); setSelected(null); }}
+              placeholder="Start typing, e.g. Buena Park"
               autoComplete="off"
               autoFocus
             />
           </label>
-          {tripSuggestions.length > 0 && (
-            <div className="trip-suggestions">
-              {tripSuggestions.map((t) => {
-                const count = props.data.receipts.filter((r) => r.tripId === t.id).length;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className="trip-suggestion"
-                    onClick={() => { setSelectedTripId(t.id); setQ(t.name); }}
-                  >
-                    <strong>{t.name}</strong>
-                    <small>{t.startDate} → {t.endDate} · {count} receipt{count === 1 ? '' : 's'}</small>
-                  </button>
-                );
-              })}
+          {suggestions.length > 0 && (
+            <div className="trip-suggestions" role="listbox" aria-label="Matching company and trip names">
+              {suggestions.map((sug) => (
+                <button
+                  key={sug.kind === 'trip' ? `trip-${sug.id}` : `company-${norm(sug.name)}`}
+                  type="button"
+                  className="trip-suggestion"
+                  onClick={() => {
+                    setQ(sug.name);
+                    setSelected(sug.kind === 'trip'
+                      ? { kind: 'trip', id: sug.id, name: sug.name }
+                      : { kind: 'company', name: sug.name });
+                  }}
+                >
+                  <strong>{sug.name}</strong>
+                  <small>{sug.kind === 'trip' ? 'Trip' : 'Company'}{sug.detail ? ` · ${sug.detail}` : ''} · {sug.count} receipt{sug.count === 1 ? '' : 's'}</small>
+                </button>
+              ))}
             </div>
           )}
           {q && (
-            <button type="button" className="btn ghost small" onClick={() => { setQ(''); setSelectedTripId(null); }}>
+            <button type="button" className="btn ghost small" onClick={() => { setQ(''); setSelected(null); }}>
               Clear search
             </button>
           )}
@@ -965,7 +998,7 @@ function SearchScreen(props: {
           <label>Amount over<input inputMode="decimal" value={minAmount} onChange={(e) => setMinAmount(e.target.value)} /></label>
           <label>Month<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
         </div>
-        <p className="hint">{results.length} found{q && results.length === 0 ? ' — try the first letters of the company or trip name' : ''}</p>
+        <p className="hint">{results.length} found{q && results.length === 0 ? ' — try any part of the company or trip name' : ''}</p>
         {results.map((r) => <ReceiptRow key={r.id} r={r} onOpen={props.onOpen} />)}
       </section>
     </main>
