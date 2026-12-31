@@ -134,10 +134,14 @@ export default function App() {
       let fromScanner = false;
       if (source === CameraSource.Camera) {
         setBusyLabel('Opening scanner…');
-        const scanned = await scanDocumentPhoto();
+        const scanned = await scanDocumentPhoto(() => setBusyLabel('Reading receipt…'));
         if (scanned === 'cancelled') return;
         if (scanned === 'timeout') {
-          flash('The scanner took too long and was closed. Please tap Scan receipt and try again.', 8000);
+          flash('The scanner did not finish. Please tap Scan receipt to try again, or Upload receipt photo.', 10000);
+          return;
+        }
+        if (scanned === 'error') {
+          flash('The scanner could not read that receipt. Please try Scan receipt again, or Upload receipt photo.', 10000);
           return;
         }
         base64 = scanned;
