@@ -19,12 +19,35 @@ export interface Receipt {
   createdAt: number;
 }
 
+export type TripType = 'leisure' | 'business-trip' | 'school-expense' | 'work-trip';
+
+export const TRIP_TYPE_OPTIONS: { value: TripType; label: string }[] = [
+  { value: 'leisure', label: 'Leisure' },
+  { value: 'business-trip', label: 'Business Trip' },
+  { value: 'school-expense', label: 'School Expense' },
+  { value: 'work-trip', label: 'Work Trip' },
+];
+
+// Trips saved before v19 used 'business' — that is now Business Trip.
+export function normalizeTripType(kind: string | undefined): TripType {
+  if (kind === 'business' || kind === 'business-trip') return 'business-trip';
+  if (kind === 'school-expense' || kind === 'work-trip') return kind;
+  return 'leisure';
+}
+
+export function tripTypeLabel(kind: string | undefined): string {
+  const value = normalizeTripType(kind);
+  return TRIP_TYPE_OPTIONS.find((o) => o.value === value)?.label ?? 'Leisure';
+}
+
 export interface Trip {
   id: string;
   name: string;
   startDate: string;         // YYYY-MM-DD
   endDate: string;           // YYYY-MM-DD
-  kind: 'leisure' | 'business';
+  // Stored field name kept for compatibility; shown as "Trip Type".
+  // Legacy value 'business' (pre-v19) maps to 'business-trip'.
+  kind: TripType | 'business';
   createdAt: number;
 }
 
