@@ -326,3 +326,5 @@ a { color: var(--teal); font-weight: 600; }
 .assign-row:last-child { border-bottom: none; }
 .assign-main { flex: 1; min-width: 0; border-bottom: none; padding: 4px; }
 .assign-btn { flex: none; margin-bottom: 0; }
+
+.show-all-btn { width: 100%; margin-top: 10px; }

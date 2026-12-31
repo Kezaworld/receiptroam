@@ -521,7 +521,11 @@ function HomeScreen(props: {
   const thisMonth = monthKey(todayIso());
   const monthReceipts = props.data.receipts.filter((r) => monthKey(r.date) === thisMonth);
   const totals = totalsByCurrency(monthReceipts);
-  const recent = props.data.receipts.slice(0, 5);
+  // Latest receipts stays short: newest 3, with Show all for the rest,
+  // inside a collapsible section Clare can fold away entirely.
+  const [showAllLatest, setShowAllLatest] = useState(false);
+  const allReceipts = props.data.receipts;
+  const visibleLatest = showAllLatest ? allReceipts : allReceipts.slice(0, 3);
   return (
     <main>
       <button className="search-box" onClick={props.onSearch}>Company name</button>
@@ -542,11 +546,15 @@ function HomeScreen(props: {
         <button className="btn" onClick={props.onTrips}>Trips</button>
         <button className="btn" onClick={props.onMonths}>Months</button>
       </div>
-      {recent.length > 0 && (
-        <section className="card">
-          <h2>Latest receipts</h2>
-          {recent.map((r) => <ReceiptRow key={r.id} r={r} onOpen={props.onOpen} />)}
-        </section>
+      {allReceipts.length > 0 && (
+        <CollapsibleCard title={`Latest receipts (${allReceipts.length})`} defaultCollapsed={false}>
+          {visibleLatest.map((r) => <ReceiptRow key={r.id} r={r} onOpen={props.onOpen} />)}
+          {allReceipts.length > 3 && (
+            <button type="button" className="btn ghost show-all-btn" onClick={() => setShowAllLatest((v) => !v)}>
+              {showAllLatest ? 'Show less' : `Show all ${allReceipts.length} receipts`}
+            </button>
+          )}
+        </CollapsibleCard>
       )}
     </main>
   );
