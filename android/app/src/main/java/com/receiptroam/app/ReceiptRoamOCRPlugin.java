@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Base64;
 
 import com.getcapacitor.JSArray;
@@ -30,12 +32,22 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
 /**
  * On-device OCR + document scanner for ReceiptRoam Android (Google ML Kit
  * — no server, no data leaves the phone). Mirrors the iOS ReceiptRoamOCR
  * Swift bridge: recognize({base64}) -> {lines: string[]}.
+ *
+ * v9 freeze fix (Clare, Dec 30, 2026): scanner clipped her receipt
+ * perfectly, then the app froze on "Opening camera…". Causes fixed:
+ * pending scanner call now setKeepAlive(true) so its callback survives
+ * the scanner activity; scanner image is downscaled/recompressed on a
+ * background thread before base64 (full-size JPEG over the bridge could
+ * hang the UI); OCR after the scanner is ONE pass (already straightened)
+ * on a downscaled bitmap; every path (result/cancel/error/timeout)
+ * resolves or rejects exactly once.
  *
  * v8 (Clare, Dec 30, 2026): her Amazon slip was scanned SIDEWAYS — date
  * read, company blank, wrong total — because rows were rebuilt from a
@@ -51,7 +63,12 @@ import java.util.regex.Pattern;
 public class ReceiptRoamOCRPlugin extends Plugin {
 
     private static final int SCAN_REQUEST = 0x5252; // "RR"
+    private static final long SCAN_TIMEOUT_MS = 180_000;
+    private static final long OCR_PASS_TIMEOUT_MS = 8_000;
+    private static final int MAX_IMAGE_DIM = 2000;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private PluginCall pendingScanCall;
+    private Runnable pendingScanTimeout;
 
     private static class Item {
         final String text;
@@ -68,6 +85,10 @@ public class ReceiptRoamOCRPlugin extends Plugin {
             call.reject("scanner_unavailable");
             return;
         }
+        if (pendingScanCall != null) {
+            call.reject("scanner_unavailable");
+            return;
+        }
         GmsDocumentScannerOptions options =
                 new GmsDocumentScannerOptions.Builder()
                         .setGalleryImportAllowed(false)
@@ -75,37 +96,58 @@ public class ReceiptRoamOCRPlugin extends Plugin {
                         .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
                         .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
                         .build();
+        // v9: keep the callback alive across the scanner activity —
+        // without this the JS promise could never settle (freeze).
+        call.setKeepAlive(true);
         pendingScanCall = call;
-        GmsDocumentScanning.getClient(options)
-                .getStartScanIntent(activity)
-                .addOnSuccessListener(intentSender -> {
-                    try {
-                        activity.startIntentSenderForResult(
-                                intentSender, SCAN_REQUEST, null, 0, 0, 0);
-                    } catch (Exception e) {
-                        rejectPendingScan("scanner_unavailable");
-                    }
-                })
-                .addOnFailureListener(e -> rejectPendingScan("scanner_unavailable"));
+        pendingScanTimeout = () -> rejectPendingScan("scanner_timeout");
+        mainHandler.postDelayed(pendingScanTimeout, SCAN_TIMEOUT_MS);
+        try {
+            GmsDocumentScanning.getClient(options)
+                    .getStartScanIntent(activity)
+                    .addOnSuccessListener(intentSender -> {
+                        try {
+                            activity.startIntentSenderForResult(
+                                    intentSender, SCAN_REQUEST, null, 0, 0, 0);
+                        } catch (Exception e) {
+                            rejectPendingScan("scanner_unavailable");
+                        }
+                    })
+                    .addOnFailureListener(e -> rejectPendingScan("scanner_unavailable"))
+                    .addOnCanceledListener(() -> rejectPendingScan("cancelled"));
+        } catch (Exception e) {
+            rejectPendingScan("scanner_unavailable");
+        }
+    }
+
+    /** Settle the pending scanner call exactly once, whatever happened. */
+    private PluginCall takePendingScanCall() {
+        PluginCall call = pendingScanCall;
+        pendingScanCall = null;
+        if (pendingScanTimeout != null) {
+            mainHandler.removeCallbacks(pendingScanTimeout);
+            pendingScanTimeout = null;
+        }
+        if (call != null) call.setKeepAlive(false);
+        return call;
     }
 
     private void rejectPendingScan(String message) {
-        if (pendingScanCall != null) {
-            pendingScanCall.reject(message);
-            pendingScanCall = null;
-        }
+        PluginCall call = takePendingScanCall();
+        if (call != null) call.reject(message);
     }
 
     @Override
     protected void handleOnActivityResult(int requestCode, int resultCode, Intent data) {
         super.handleOnActivityResult(requestCode, resultCode, data);
-        if (requestCode != SCAN_REQUEST || pendingScanCall == null) return;
-        PluginCall call = pendingScanCall;
-        pendingScanCall = null;
+        if (requestCode != SCAN_REQUEST) return;
+        PluginCall call = takePendingScanCall();
+        if (call == null) return;
         if (resultCode != Activity.RESULT_OK || data == null) {
             call.reject("cancelled");
             return;
         }
+        final Uri uri;
         try {
             GmsDocumentScanningResult result =
                     GmsDocumentScanningResult.fromActivityResultIntent(data);
@@ -114,21 +156,42 @@ public class ReceiptRoamOCRPlugin extends Plugin {
                 call.reject("scanner_unavailable");
                 return;
             }
-            Uri uri = result.getPages().get(0).getImageUri();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            try (InputStream in = getContext().getContentResolver()
-                    .openInputStream(uri)) {
-                if (in == null) throw new IllegalStateException("no image");
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            }
-            JSObject ret = new JSObject();
-            ret.put("base64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
-            call.resolve(ret);
+            uri = result.getPages().get(0).getImageUri();
         } catch (Exception e) {
             call.reject("scanner_unavailable");
+            return;
         }
+        // Read + downscale + recompress OFF the main thread: a full-size
+        // scanner JPEG as base64 over the bridge can hang the UI (v9).
+        new Thread(() -> {
+            try {
+                Bitmap bitmap;
+                try (InputStream in = getContext().getContentResolver()
+                        .openInputStream(uri)) {
+                    if (in == null) throw new IllegalStateException("no image");
+                    bitmap = BitmapFactory.decodeStream(in);
+                }
+                if (bitmap == null) throw new IllegalStateException("no image");
+                bitmap = downscale(bitmap);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out);
+                JSObject ret = new JSObject();
+                ret.put("base64",
+                        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("scanner_unavailable");
+            }
+        }, "receiptroam-scan-read").start();
+    }
+
+    private Bitmap downscale(Bitmap bitmap) {
+        int w = bitmap.getWidth(), h = bitmap.getHeight();
+        int max = Math.max(w, h);
+        if (max <= MAX_IMAGE_DIM) return bitmap;
+        float scale = (float) MAX_IMAGE_DIM / max;
+        return Bitmap.createScaledBitmap(bitmap,
+                Math.round(w * scale), Math.round(h * scale), true);
     }
 
     // ---------- OCR with rotation retry ----------
@@ -140,20 +203,27 @@ public class ReceiptRoamOCRPlugin extends Plugin {
             call.reject("No image provided");
             return;
         }
-        try {
-            byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
-            Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-            if (bitmap == null) {
-                call.reject("Could not read image");
-                return;
+        // v9: scanner images arrive cropped/straightened — ONE pass.
+        // Rotation loop only for upload/plain-camera photos.
+        boolean singlePass = Boolean.TRUE.equals(call.getBoolean("singlePass", false));
+        new Thread(() -> {
+            try {
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bitmap == null) {
+                    call.reject("Could not read image");
+                    return;
+                }
+                bitmap = downscale(bitmap);
+                TextRecognizer recognizer = TextRecognition.getClient(
+                        TextRecognizerOptions.DEFAULT_OPTIONS);
+                int[] rotations = singlePass
+                        ? new int[]{0} : new int[]{0, 90, 270, 180};
+                tryRotation(recognizer, bitmap, rotations, 0, null, -1, call);
+            } catch (Exception e) {
+                call.reject("Text recognition failed: " + e.getMessage());
             }
-            TextRecognizer recognizer =
-                    TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-            tryRotation(recognizer, bitmap, new int[]{0, 90, 270, 180}, 0,
-                    null, -1, call);
-        } catch (Exception e) {
-            call.reject("Text recognition failed: " + e.getMessage());
-        }
+        }, "receiptroam-ocr").start();
     }
 
     private void tryRotation(TextRecognizer recognizer, Bitmap bitmap,
@@ -161,18 +231,30 @@ public class ReceiptRoamOCRPlugin extends Plugin {
                              List<String> bestLines, int bestScore,
                              PluginCall call) {
         if (idx >= rotations.length) {
+            try { recognizer.close(); } catch (Exception ignored) {}
             resolveLines(call, bestLines);
             return;
         }
         Bitmap rotated = rotations[idx] == 0 ? bitmap : rotate(bitmap, rotations[idx]);
+        // Per-pass hard timeout: a hung ML Kit pass moves on / settles.
+        AtomicBoolean settled = new AtomicBoolean(false);
+        Runnable timeout = () -> {
+            if (settled.compareAndSet(false, true)) {
+                tryRotation(recognizer, bitmap, rotations, idx + 1,
+                        bestLines, bestScore, call);
+            }
+        };
+        mainHandler.postDelayed(timeout, OCR_PASS_TIMEOUT_MS);
         recognizer.process(InputImage.fromBitmap(rotated, 0))
                 .addOnSuccessListener(result -> {
+                    mainHandler.removeCallbacks(timeout);
+                    if (!settled.compareAndSet(false, true)) return;
                     List<String> lines = rebuildRows(result);
                     int score = receiptScore(lines);
                     List<String> nextBest = score > bestScore ? lines : bestLines;
                     int nextScore = Math.max(score, bestScore);
-                    // Strong upright read: stop early, don't burn time.
-                    if (idx == 0 && score >= 10) {
+                    if (idx == 0 && (rotations.length == 1 || score >= 10)) {
+                        try { recognizer.close(); } catch (Exception ignored) {}
                         resolveLines(call, lines);
                         return;
                     }
@@ -180,9 +262,19 @@ public class ReceiptRoamOCRPlugin extends Plugin {
                             nextBest, nextScore, call);
                 })
                 .addOnFailureListener(e -> {
+                    mainHandler.removeCallbacks(timeout);
+                    if (!settled.compareAndSet(false, true)) return;
                     if (idx == rotations.length - 1 && bestLines == null) {
+                        try { recognizer.close(); } catch (Exception ignored) {}
                         call.reject("Text recognition failed: " + e.getMessage());
                     } else {
+                        tryRotation(recognizer, bitmap, rotations, idx + 1,
+                                bestLines, bestScore, call);
+                    }
+                })
+                .addOnCanceledListener(() -> {
+                    mainHandler.removeCallbacks(timeout);
+                    if (settled.compareAndSet(false, true)) {
                         tryRotation(recognizer, bitmap, rotations, idx + 1,
                                 bestLines, bestScore, call);
                     }
