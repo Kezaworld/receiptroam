@@ -293,4 +293,28 @@ check('nozama upside-down logo (v8)', [
   'Total 12.40',
 ], { merchant: 'Amazon', amount: 12.40 });
 
+// v11 (Clare v10 device test, Dec 30, 2026): freeze fixed, scan
+// completes, but total still $20.21 — OCR grouping put the shipment
+// amount on the Paid via line. Paid label anywhere => largest amount,
+// excluding insurance/coverage and outliers.
+check('paid-via largest wins, insurance excluded (v11)', [
+  'amazon.com',
+  'Your order of December 28, 2026',
+  'Shipment total 20.21',
+  'Paid via Credit/Debit 20.21',
+  '36.51',
+  'Insurance Up to $100.00 included',
+], { merchant: 'Amazon', amount: 36.51, date: '2026-12-28' });
+check('paid-via amount next line, dot dropped (v11)', [
+  'Paid via Credit/Debit:',
+  '36 51',
+  'Shipment total $20.21',
+], { amount: 36.51 });
+check('paid-via outlier excluded (v11)', [
+  'Paid via Credit/Debit',
+  'Shipment total 20.21',
+  '36.51',
+  'Tracking 9505.13',
+], { amount: 36.51 });
+
 console.log(`\n${passed} tests passed`);
