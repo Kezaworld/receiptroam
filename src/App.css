@@ -99,8 +99,10 @@ body {
 }
 
 .section-arrow {
-  font-size: 18px;
-  color: var(--teal);
+  font-size: 28px;
+  font-weight: 900;
+  line-height: 1;
+  color: #0ea5e9;
   flex-shrink: 0;
 }
 
