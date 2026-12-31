@@ -664,7 +664,7 @@ function TripsScreen(props: {
   const [name, setName] = useState('');
   const [start, setStart] = useState(todayIso());
   const [end, setEnd] = useState(todayIso());
-  const [kind, setKind] = useState<TripType>('leisure');
+  const [kind, setKind] = useState<TripType>('business-trip');
   // Keep this screen short: the trips list can fold away, and the New trip
   // form starts folded — tap its title to open it.
   const [tripsCollapsed, setTripsCollapsed] = useState(false);
@@ -705,6 +705,7 @@ function TripsScreen(props: {
           if (!name.trim()) return;
           props.onCreate({ id: newId(), name: name.trim(), startDate: start, endDate: end, kind, createdAt: Date.now() });
           setName('');
+          setKind('business-trip');
           // Fold the form away and show the list with the new trip in it.
           setNewTripCollapsed(true);
           setTripsCollapsed(false);
