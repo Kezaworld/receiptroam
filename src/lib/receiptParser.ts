@@ -161,7 +161,28 @@ function findAmountAndTax(lines: string[]): { amount: number | null; tax: number
   // Tier 1: explicitly labelled grand/order/total-due. Tier 2: generic
   // Total, with shipment/item/shipping partial totals excluded so a
   // "Shipment total" can never beat (or stand in for) the order total.
-  const strongTotal = labelledMoney(lines, STRONG_TOTAL_LABEL, PARTIAL_TOTAL_LABEL, 'max');
+  let strongTotal = labelledMoney(lines, STRONG_TOTAL_LABEL, PARTIAL_TOTAL_LABEL, 'max');
+  // Detached-column OCR (sideways scan, Clare Dec 30, 2026): labels come
+  // as one block, amounts as a separate column block, so "Paid via
+  // Credit/Debit" sits next to the WRONG amount ($20.21 shipment total)
+  // and the real $36.51 is lines away. When a strong label has no money
+  // on its own line and 2+ standalone amounts exist, the amount paid is
+  // the LARGEST standalone amount (paid >= shipment/item partials).
+  const strongLabelIdx = lines.findIndex(
+    (l) => STRONG_TOTAL_LABEL.test(l) && !PARTIAL_TOTAL_LABEL.test(l));
+  if (strongLabelIdx >= 0 && moneyTokens(lines[strongLabelIdx]).length === 0) {
+    const standalone = lines
+      .map((l, i) => ({ n: standaloneMoney(l), i }))
+      .filter((x): x is { n: number; i: number } => x.n !== null && x.n > 0)
+      .filter((x) => ![lines[x.i - 1], lines[x.i + 1]].some(
+        (l) => l && AMOUNT_EXCLUDE_LINE.test(l) && moneyTokens(l).length === 0))
+      .map((x) => x.n);
+    if (standalone.length >= 2) {
+      strongTotal = Math.max(...standalone);
+    } else if (standalone.length === 1 && strongTotal === null) {
+      strongTotal = standalone[0];
+    }
+  }
   let amount = strongTotal ??
     labelledMoney(lines, TOTAL_LABEL, NOT_A_TOTAL_LABEL, 'max');
 
@@ -380,7 +401,11 @@ function findCurrency(text: string): string {
 // Known merchants detectable anywhere on the slip (packing slips put the
 // name in a footer/returns URL, not at the top).
 const KNOWN_MERCHANTS: [RegExp, string][] = [
-  [/amazon\.(com|ca|co\.uk|de|fr|it|es|in|com\.au|co\.jp)\b|\bamazon\b/i, 'Amazon'],
+  // Sideways/vertical OCR variants (Clare, Dec 30, 2026 v7 device video:
+  // slip scanned rotated 90°, amazon.com logo vertical, company blank):
+  // spaced letters "a m a z o n . c o m", m->rn "arnazon", o->0 "amaz0n",
+  // upside-down "nozama".
+  [/amazon\.(com|ca|co\.uk|de|fr|it|es|in|com\.au|co\.jp)\b|\bamazon\b|a\s*m\s*a\s*z\s*o\s*n|arnazon|amaz0n|nozama/i, 'Amazon'],
   [/walmart\.com|\bwalmart\b/i, 'Walmart'],
   [/target\.com|\btarget\b/i, 'Target'],
   [/costco\.com|\bcostco\b/i, 'Costco'],

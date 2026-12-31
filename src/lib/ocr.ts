@@ -14,6 +14,7 @@ export type { ParsedReceipt } from './receiptParser';
 
 interface OcrPlugin {
   recognize(options: { base64: string }): Promise<{ lines: string[] }>;
+  scanDocument(): Promise<{ base64: string }>;
 }
 
 const Ocr = registerPlugin<OcrPlugin>('ReceiptRoamOCR');
@@ -22,4 +23,22 @@ export async function recognizeReceipt(base64: string): Promise<string[]> {
   if (!Capacitor.isNativePlatform()) return [];
   const { lines } = await Ocr.recognize({ base64 });
   return lines ?? [];
+}
+
+// Proper document scanner (Clare, Dec 30, 2026): frames/crops just the
+// receipt and straightens it, like a scanner — not a plain photo.
+// Android uses ML Kit Document Scanner; returns cropped JPEG base64,
+// 'cancelled' if she backs out, null when unavailable (caller falls
+// back to the plain camera). iOS keeps the camera for now.
+export async function scanDocumentPhoto(): Promise<string | 'cancelled' | null> {
+  if (Capacitor.getPlatform() !== 'android') return null;
+  try {
+    const { base64 } = await Ocr.scanDocument();
+    return base64 || null;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message
+      : typeof (e as { message?: unknown })?.message === 'string'
+        ? (e as { message: string }).message : '';
+    return /cancel/i.test(msg) ? 'cancelled' : null;
+  }
 }
