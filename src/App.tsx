@@ -9,7 +9,7 @@ import { Capacitor } from '@capacitor/core';
 import type { Receipt, ReceiptRoamData, Trip } from './lib/types';
 import { CATEGORIES, newId } from './lib/types';
 import { loadData, saveData, savePhoto, loadPhoto, deletePhoto } from './lib/store';
-import { recognizeReceipt, parseReceipt, scanDocumentPhoto } from './lib/ocr';
+import { recognizeReceipt, parseReceipt, scanDocumentPhoto, withTimeout, TimeoutError } from './lib/ocr';
 import receiptRoamLogo from './assets/receiptroam-logo.png';
 import { cleanMerchantName } from './lib/receiptParser';
 import { PRODUCT_IDS, PREMIUM_PRICES, purchase, restorePurchases, checkEntitlement } from './lib/storekit';
@@ -90,6 +90,9 @@ export default function App() {
   const [undoReceipt, setUndoReceipt] = useState<Receipt | null>(null);
   const undoTimer = useRef<number | null>(null);
   const [busy, setBusy] = useState(false);
+  // Button stage label (v9): Opening scanner / Reading receipt / Done —
+  // never a stuck "Opening camera…". Always cleared in finally.
+  const [busyLabel, setBusyLabel] = useState('');
 
   useEffect(() => {
     loadData().then((loaded) => {
@@ -121,51 +124,68 @@ export default function App() {
 
   // ---------- Scan ----------
   const startScan = async (source: CameraSource) => {
+    if (busy) return;
     try {
       setBusy(true);
       // Scan receipt = document scanner first (frames/crops just the
       // receipt, straightens it); plain camera only as fallback.
       // Upload receipt photo keeps the photo picker.
       let base64: string | null = null;
+      let fromScanner = false;
       if (source === CameraSource.Camera) {
+        setBusyLabel('Opening scanner…');
         const scanned = await scanDocumentPhoto();
         if (scanned === 'cancelled') return;
+        if (scanned === 'timeout') {
+          flash('The scanner took too long and was closed. Please tap Scan receipt and try again.', 8000);
+          return;
+        }
         base64 = scanned;
+        fromScanner = scanned !== null;
       }
       if (!base64) {
-        const photo = await Camera.getPhoto({
-          quality: 90,
+        setBusyLabel(source === CameraSource.Camera ? 'Opening camera…' : 'Choosing photo…');
+        const photo = await withTimeout(Camera.getPhoto({
+          quality: 85,
+          width: 1600,
           allowEditing: false,
           resultType: CameraResultType.Base64,
           source,
-        });
+        }), 180_000, 'Camera');
         base64 = photo.base64String ?? null;
       }
       let lines: string[] = [];
+      let ocrTimedOut = false;
       if (base64) {
+        setBusyLabel('Reading receipt…');
         try {
-          lines = await recognizeReceipt(base64);
+          // Scanner image is already straightened: ONE OCR pass.
+          // Upload/plain camera: rotation loop for sideways receipts.
+          lines = await recognizeReceipt(base64, { singlePass: fromScanner });
         } catch (err) {
-          // Never fail silently: log it and tell the user below.
           console.error('ReceiptRoam OCR failed:', err);
+          ocrTimedOut = err instanceof TimeoutError;
           lines = [];
         }
       }
       console.log(`ReceiptRoam OCR lines: ${lines.length}`);
-      if (lines.length === 0) {
+      if (ocrTimedOut) {
+        flash('Reading that receipt took too long. Your photo is on the next screen — type the company, date and total, or go back and scan again.', 10000);
+      } else if (lines.length === 0) {
         flash("I couldn't read that receipt — check the light and try again, or type it in.", 8000);
       }
       const parsed = parseReceipt(lines);
+      setBusyLabel('Done');
       setScreen({
         name: 'review',
         draft: {
           merchant: parsed.merchant,
           receiptNumber: parsed.receiptNumber,
           date: parsed.date || todayIso(),
-          time: '', // not shown/filled (Clare: only company, date, total)
+          time: '',
           amount: parsed.amount !== null ? String(parsed.amount) : '',
           currency: parsed.currency,
-          tax: '', // parser keeps tax internally for total derivation only
+          tax: '',
           category: 'Other',
           purpose: '',
           imageBase64: base64,
@@ -174,19 +194,20 @@ export default function App() {
         },
       });
     } catch (e) {
-      // Stay quiet only when the user cancelled. Surface real failures
-      // (missing permission, plugin/config errors) instead of making the
-      // Scan button look like it does nothing.
       const msg = e instanceof Error ? e.message
         : typeof (e as { message?: unknown })?.message === 'string'
           ? (e as { message: string }).message : '';
-      if (!/cancel/i.test(msg)) {
+      if (e instanceof TimeoutError) {
+        flash('That took too long and was closed. Please try again.', 8000);
+      } else if (!/cancel/i.test(msg)) {
         flash(/permission|denied|access/i.test(msg)
           ? 'Camera or photo access is off. Turn it on in Settings, then try again.'
           : 'The camera could not open. Please try again.');
       }
     } finally {
+      // v9: busy state ALWAYS resets — button re-enabled, no freeze.
       setBusy(false);
+      setBusyLabel('');
     }
   };
 
@@ -308,6 +329,7 @@ export default function App() {
         <HomeScreen
           data={data}
           busy={busy}
+          busyLabel={busyLabel}
           onScan={() => void startScan(CameraSource.Camera)}
           onUpload={() => void startScan(CameraSource.Photos)}
           onManual={startManual}
@@ -444,7 +466,7 @@ function ReceiptRow({ r, onOpen }: { r: Receipt; onOpen: (id: string) => void })
 }
 
 function HomeScreen(props: {
-  data: ReceiptRoamData; busy: boolean;
+  data: ReceiptRoamData; busy: boolean; busyLabel: string;
   onScan: () => void; onUpload: () => void; onManual: () => void;
   onSearch: () => void; onTrips: () => void; onMonths: () => void;
   onOpen: (id: string) => void;
@@ -456,7 +478,7 @@ function HomeScreen(props: {
   return (
     <main>
       <button className="search-box" onClick={props.onSearch}>Company name</button>
-      <button className="btn big" onClick={props.onScan} disabled={props.busy}>{props.busy ? 'Opening camera…' : '📷 Scan receipt'}</button>
+      <button className="btn big" onClick={props.onScan} disabled={props.busy}>{props.busy ? (props.busyLabel || 'Working…') : '📷 Scan receipt'}</button>
       <p className="hint">Point camera at receipt — total, business and date fill automatically.</p>
       <button className="btn" onClick={props.onUpload} disabled={props.busy}>Upload receipt photo</button>
       <div className="row">
