@@ -25,27 +25,35 @@ body {
 }
 
 .brand {
-  text-align: center;
-  padding: 18px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 10px 0 4px;
 }
 
 .brand-logo {
-  width: 72px;
-  height: 72px;
-  border-radius: 18px;
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
   display: block;
-  margin: 0 auto 6px;
+  flex: 0 0 auto;
+}
+
+.brand-text {
+  min-width: 0;
 }
 
 .brand h1 {
   margin: 0;
-  font-size: 34px;
+  font-size: 30px;
+  line-height: 1.1;
   letter-spacing: 0.5px;
   color: var(--teal);
 }
 
 .brand p {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   color: var(--gold);
   font-weight: 600;
 }

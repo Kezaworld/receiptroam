@@ -296,7 +296,7 @@ export default function App() {
   if (!entitled) {
     return (
       <div className="app">
-        <header className="brand"><img className="brand-logo" src={receiptRoamLogo} alt="ReceiptRoam logo" /><h1>ReceiptRoam</h1><p>Scan it. Find it. Done.</p></header>
+        <header className="brand"><img className="brand-logo" src={receiptRoamLogo} alt="ReceiptRoam logo" /><div className="brand-text"><h1>ReceiptRoam</h1><p>Scan it. Find it. Done.</p></div></header>
         <section className="card">
           <h2>ReceiptRoam membership</h2>
           <p>ReceiptRoam is a membership app. Your first month is free for everyone. After that, membership is {PREMIUM_PRICES.monthly}, or {PREMIUM_PRICES.yearly}, to keep using ReceiptRoam. Nothing is free after the first month.</p>
@@ -318,8 +318,10 @@ export default function App() {
     <div className="app">
       <header className="brand">
         <img className="brand-logo" src={receiptRoamLogo} alt="ReceiptRoam logo" />
-        <h1>ReceiptRoam</h1>
-        <p>Scan it. Find it. Done.</p>
+        <div className="brand-text">
+          <h1>ReceiptRoam</h1>
+          <p>Scan it. Find it. Done.</p>
+        </div>
       </header>
       {notice && <p className="notice">{notice}</p>}
       {undoReceipt && (
