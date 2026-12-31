@@ -46,6 +46,7 @@ interface DraftReceipt {
   imageBase64: string | null;
   manual: boolean;
   ocrLines: string[];
+  tripId?: string | null; // v14: set when adding from a trip
 }
 
 function todayIso(): string {
@@ -123,7 +124,7 @@ export default function App() {
   };
 
   // ---------- Scan ----------
-  const startScan = async (source: CameraSource) => {
+  const startScan = async (source: CameraSource, tripId?: string) => {
     if (busy) return;
     try {
       setBusy(true);
@@ -195,6 +196,7 @@ export default function App() {
           imageBase64: base64,
           manual: false,
           ocrLines: lines,
+          tripId: tripId,
         },
       });
     } catch (e) {
@@ -215,13 +217,13 @@ export default function App() {
     }
   };
 
-  const startManual = () => {
+  const startManual = (tripId?: string) => {
     setScreen({
       name: 'review',
       draft: {
         merchant: '', receiptNumber: '', date: todayIso(), time: '', amount: '',
         currency: 'USD', tax: '', category: 'Other', purpose: '',
-        imageBase64: null, manual: true, ocrLines: [],
+        imageBase64: null, manual: true, ocrLines: [], tripId: tripId,
       },
     });
   };
@@ -256,7 +258,7 @@ export default function App() {
       tax: draft.tax.trim() === '' ? null : parseFloat(draft.tax),
       category: draft.category,
       purpose: draft.purpose.trim(),
-      tripId: autoTripFor(draft.date || todayIso(), data.trips),
+      tripId: draft.tripId === undefined ? autoTripFor(draft.date || todayIso(), data.trips) : draft.tripId,
       imagePath,
       manual: draft.manual,
       createdAt: Date.now(),
@@ -267,10 +269,16 @@ export default function App() {
     // to the top of Home (monthly total + latest receipts). Save + scan
     // another also leaves the form first, so cancelling the scanner
     // lands on Home, not back on the saved receipt's form.
-    setScreen({ name: 'home' });
+    // v14: added from a trip -> back to that trip so she sees it there.
+    // Otherwise v13 home. Scan another keeps the same trip.
+    if (receipt.tripId && data.trips.some((t) => t.id === receipt.tripId)) {
+      setScreen({ name: 'trip', id: receipt.tripId });
+    } else {
+      setScreen({ name: 'home' });
+    }
     window.scrollTo(0, 0);
     if (scanAnother) {
-      void startScan(CameraSource.Camera);
+      void startScan(CameraSource.Camera, receipt.tripId ?? undefined);
     }
   };
 
@@ -352,6 +360,7 @@ export default function App() {
       {screen.name === 'review' && (
         <ReviewScreen
           draft={screen.draft}
+          trips={data.trips}
           onSave={(d, another) => void saveDraft(d, another)}
           onCancel={() => setScreen({ name: 'home' })}
         />
@@ -380,9 +389,22 @@ export default function App() {
         <TripScreen
           trip={data.trips.find((t) => t.id === screen.id)}
           receipts={data.receipts.filter((r) => r.tripId === screen.id)}
+          allReceipts={data.receipts}
           trips={data.trips}
+          busy={busy}
+          busyLabel={busyLabel}
           onBack={() => setScreen({ name: 'trips' })}
           onOpen={(id) => setScreen({ name: 'receipt', id })}
+          onAddScan={() => void startScan(CameraSource.Camera, screen.id)}
+          onAddUpload={() => void startScan(CameraSource.Photos, screen.id)}
+          onAddManual={() => startManual(screen.id)}
+          onAssign={(rid) => { update({ ...data, receipts: data.receipts.map((r) => r.id === rid ? { ...r, tripId: screen.id } : r) }); flash('Receipt added to this trip.'); }}
+          onRemove={(rid) => { update({ ...data, receipts: data.receipts.map((r) => r.id === rid ? { ...r, tripId: null } : r) }); flash('Receipt removed from this trip. It is still saved.'); }}
+          onEdit={(trip) => { update({ ...data, trips: data.trips.map((t) => t.id === trip.id ? trip : t) }); flash('Trip updated.'); }}
+          onDelete={() => {
+            update({ trips: data.trips.filter((t) => t.id !== screen.id), receipts: data.receipts.map((r) => r.tripId === screen.id ? { ...r, tripId: null } : r) });
+            setScreen({ name: 'trips' }); window.scrollTo(0, 0); flash('Trip deleted. Its receipts are still saved.');
+          }}
           flash={flash}
         />
       )}
@@ -424,7 +446,7 @@ export default function App() {
           <ul className="help">
             <li>Tap Scan receipt, point camera at receipt — total, business and date fill automatically. Or tap Upload receipt photo to pick one you already took. Check, then tap Save.</li>
             <li>Find any receipt by typing the company name.</li>
-            <li>Create a trip once — receipts with dates inside the trip land in it by themselves.</li>
+            <li>Trips: tap a trip, then Add receipt to scan, upload, type, or pick a receipt you already saved. Edit or delete a trip on its page — deleting a trip never deletes receipts.</li>
             <li>Privacy policy: <a href={PRIVACY_URL} target="_blank" rel="noreferrer">ReceiptRoam Privacy Policy</a>. Terms of use: <a href={TERMS_URL} target="_blank" rel="noreferrer">{TERMS_LABEL}</a>. Support: <a href={SUPPORT_URL} target="_blank" rel="noreferrer">ReceiptRoam Support</a>.</li>
           </ul>
         </CollapsibleCard>
@@ -517,6 +539,7 @@ function HomeScreen(props: {
 
 function ReviewScreen(props: {
   draft: DraftReceipt;
+  trips: Trip[];
   onSave: (d: DraftReceipt, scanAnother: boolean) => void;
   onCancel: () => void;
 }) {
@@ -546,6 +569,14 @@ function ReviewScreen(props: {
           </label>
         </div>
         <label>What was this for? (for work receipts)<input value={d.purpose} onChange={(e) => set({ purpose: e.target.value })} /></label>
+        {props.trips.length > 0 && (
+          <label>Trip
+            <select value={d.tripId ?? ''} onChange={(e) => set({ tripId: e.target.value || null })}>
+              <option value="">No trip</option>
+              {props.trips.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </label>
+        )}
         <div className="row">
           <button className="btn" onClick={() => props.onSave(d, false)}>Save</button>
           {!d.manual && <button className="btn ghost" onClick={() => props.onSave(d, true)}>Save + scan another</button>}
@@ -616,6 +647,7 @@ function TripsScreen(props: {
       <section className="card">
         <button className="btn ghost small" onClick={props.onBack}>← Back</button>
         <h2>Trips</h2>
+        <p className="hint">Tap a trip to add receipts, edit it, or delete it.</p>
         {props.data.trips.length === 0 && <p>No trips yet. Create one below — receipts with dates inside the trip land in it by themselves.</p>}
         {props.data.trips.map((t) => {
           const rs = props.data.receipts.filter((r) => r.tripId === t.id);
@@ -623,7 +655,7 @@ function TripsScreen(props: {
           return (
             <button key={t.id} className="receipt-row" onClick={() => props.onOpen(t.id)}>
               <span className="rr-main"><strong>{t.name}</strong><small>{t.startDate} → {t.endDate} · {t.kind === 'business' ? 'Business' : 'Leisure'} · {rs.length} receipts</small></span>
-              <span className="rr-amount">{totals.map(([c, v]) => fmtMoney(v, c)).join(' · ')}</span>
+              <span className="rr-amount">{totals.map(([c, v]) => fmtMoney(v, c)).join(' · ')}</span><span aria-hidden="true">›</span>
             </button>
           );
         })}
@@ -654,27 +686,108 @@ function TripsScreen(props: {
 function TripScreen(props: {
   trip: Trip | undefined;
   receipts: Receipt[];
+  allReceipts: Receipt[];
   trips: Trip[];
+  busy: boolean; busyLabel: string;
   onBack: () => void;
   onOpen: (id: string) => void;
+  onAddScan: () => void; onAddUpload: () => void; onAddManual: () => void;
+  onAssign: (receiptId: string) => void;
+  onRemove: (receiptId: string) => void;
+  onEdit: (trip: Trip) => void;
+  onDelete: () => void;
   flash: (m: string) => void;
 }) {
   const t = props.trip;
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState('');
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [kind, setKind] = useState<'leisure' | 'business'>('leisure');
+  const [showExisting, setShowExisting] = useState(false);
   if (!t) return <main><section className="card"><p>This trip is gone.</p><button className="btn" onClick={props.onBack}>Back</button></section></main>;
   const sorted = [...props.receipts].sort((a, b) => a.date.localeCompare(b.date));
   const totals = totalsByCurrency(sorted);
+  const others = props.allReceipts.filter((r) => r.tripId !== t.id);
+  const openEdit = () => { setName(t.name); setStart(t.startDate); setEnd(t.endDate); setKind(t.kind); setEditing(true); };
   return (
     <main>
       <section className="card">
         <button className="btn ghost small" onClick={props.onBack}>← Trips</button>
         <h2>{t.name}</h2>
-        <p className="hint">{t.startDate} → {t.endDate} · {t.kind === 'business' ? 'Business' : 'Leisure'}</p>
+        <p className="hint">{t.startDate} → {t.endDate} · {t.kind === 'business' ? 'Business' : 'Leisure'} · {sorted.length} receipt{sorted.length === 1 ? '' : 's'}</p>
         {totals.map(([c, v]) => <p key={c} className="total">{fmtMoney(v, c)}</p>)}
+
+        <h3 className="trip-subhead">Add a receipt to this trip</h3>
+        <button className="btn big" onClick={props.onAddScan} disabled={props.busy}>{props.busy ? (props.busyLabel || 'Working…') : '📷 Scan receipt'}</button>
         <div className="row">
-          <button className="btn" onClick={() => void exportCsv(sorted, props.trips, t.name.replace(/\s+/g, '-'))}>Send to Excel</button>
-          <button className="btn ghost" onClick={() => void exportAllZip(sorted, props.trips, t.name.replace(/\s+/g, '-')).then((n) => props.flash(`Download ready — ${n} photos included.`))}>Download all</button>
+          <button className="btn" onClick={props.onAddUpload} disabled={props.busy}>Upload photo</button>
+          <button className="btn ghost" onClick={props.onAddManual}>Type it in</button>
         </div>
-        {sorted.length === 0 ? <p>No receipts in this trip yet.</p> : sorted.map((r) => <ReceiptRow key={r.id} r={r} onOpen={props.onOpen} />)}
+        {others.length > 0 && (
+          <>
+            <button className="btn ghost" onClick={() => setShowExisting((v) => !v)}>{showExisting ? 'Hide saved receipts' : 'Add a receipt you already saved'}</button>
+            {showExisting && others.map((r) => (
+              <div key={r.id} className="assign-row">
+                <span className="rr-main"><strong>{cleanMerchantName(r.merchant) || 'Receipt'}</strong><small>{r.date} · {fmtMoney(r.amount, r.currency)}{r.tripId ? ' · in another trip' : ''}</small></span>
+                <button className="btn small assign-btn" onClick={() => props.onAssign(r.id)}>Add</button>
+              </div>
+            ))}
+          </>
+        )}
+
+        <h3 className="trip-subhead">Receipts in this trip</h3>
+        {sorted.length === 0
+          ? <p>No receipts in this trip yet. Use Add a receipt above.</p>
+          : sorted.map((r) => (
+            <div key={r.id} className="assign-row">
+              <button className="receipt-row assign-main" onClick={() => props.onOpen(r.id)}>
+                <span className="rr-main"><strong>{cleanMerchantName(r.merchant) || 'Receipt'}</strong><small>{r.date}</small></span>
+                <span className="rr-amount">{fmtMoney(r.amount, r.currency)}</span>
+              </button>
+              <button className="btn ghost small assign-btn" onClick={() => props.onRemove(r.id)}>Remove</button>
+            </div>
+          ))}
+
+        {sorted.length > 0 && (
+          <div className="row">
+            <button className="btn" onClick={() => void exportCsv(sorted, props.trips, t.name.replace(/\s+/g, '-'))}>Send to Excel</button>
+            <button className="btn ghost" onClick={() => void exportAllZip(sorted, props.trips, t.name.replace(/\s+/g, '-')).then((n) => props.flash(`Download ready — ${n} photos included.`))}>Download all</button>
+          </div>
+        )}
+
+        <h3 className="trip-subhead">Fix this trip</h3>
+        {!editing ? (
+          <div className="row">
+            <button className="btn ghost" onClick={openEdit}>Edit trip</button>
+            <button className="btn danger" onClick={() => {
+              if (window.confirm(`Delete the trip “${t.name}”? Its ${sorted.length} receipt${sorted.length === 1 ? '' : 's'} will stay saved — they just won't be in a trip.`)) props.onDelete();
+            }}>Delete trip</button>
+          </div>
+        ) : (
+          <>
+            <label>Trip name<input value={name} onChange={(e) => setName(e.target.value)} /></label>
+            <div className="row">
+              <label>First day<input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label>
+              <label>Last day<input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+            </div>
+            <label>Kind
+              <select value={kind} onChange={(e) => setKind(e.target.value as 'leisure' | 'business')}>
+                <option value="leisure">Leisure</option>
+                <option value="business">Business</option>
+              </select>
+            </label>
+            <div className="row">
+              <button className="btn" onClick={() => {
+                if (!name.trim()) { props.flash('Please add a trip name.'); return; }
+                const [a, b] = start <= end ? [start, end] : [end, start];
+                props.onEdit({ ...t, name: name.trim(), startDate: a, endDate: b, kind });
+                setEditing(false);
+              }}>Save changes</button>
+              <button className="btn ghost" onClick={() => setEditing(false)}>Cancel</button>
+            </div>
+          </>
+        )}
       </section>
     </main>
   );
