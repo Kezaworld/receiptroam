@@ -6,8 +6,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { Capacitor } from '@capacitor/core';
-import type { Receipt, ReceiptRoamData, Trip } from './lib/types';
-import { CATEGORIES, newId } from './lib/types';
+import type { Receipt, ReceiptRoamData, Trip, TripType } from './lib/types';
+import { CATEGORIES, TRIP_TYPE_OPTIONS, newId, normalizeTripType, tripTypeLabel } from './lib/types';
 import { loadData, saveData, savePhoto, loadPhoto, deletePhoto } from './lib/store';
 import { recognizeReceipt, parseReceipt, scanDocumentPhoto, withTimeout, TimeoutError } from './lib/ocr';
 import receiptRoamLogo from './assets/receiptroam-logo.png';
@@ -664,7 +664,7 @@ function TripsScreen(props: {
   const [name, setName] = useState('');
   const [start, setStart] = useState(todayIso());
   const [end, setEnd] = useState(todayIso());
-  const [kind, setKind] = useState<'leisure' | 'business'>('leisure');
+  const [kind, setKind] = useState<TripType>('leisure');
   // Keep this screen short: the trips list can fold away, and the New trip
   // form starts folded — tap its title to open it.
   const [tripsCollapsed, setTripsCollapsed] = useState(false);
@@ -684,7 +684,7 @@ function TripsScreen(props: {
           const totals = totalsByCurrency(rs);
           return (
             <button key={t.id} className="receipt-row" onClick={() => props.onOpen(t.id)}>
-              <span className="rr-main"><strong>{t.name}</strong><small>{t.startDate} → {t.endDate} · {t.kind === 'business' ? 'Business' : 'Leisure'} · {rs.length} receipts</small></span>
+              <span className="rr-main"><strong>{t.name}</strong><small>{t.startDate} → {t.endDate} · {tripTypeLabel(t.kind)} · {rs.length} receipts</small></span>
               <span className="rr-amount">{totals.map(([c, v]) => fmtMoney(v, c)).join(' · ')}</span><span aria-hidden="true">›</span>
             </button>
           );
@@ -696,10 +696,9 @@ function TripsScreen(props: {
           <label>First day<input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label>
           <label>Last day<input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
         </div>
-        <label>Kind
-          <select value={kind} onChange={(e) => setKind(e.target.value as 'leisure' | 'business')}>
-            <option value="leisure">Leisure</option>
-            <option value="business">Business</option>
+        <label>Trip Type
+          <select value={kind} onChange={(e) => setKind(e.target.value as TripType)}>
+            {TRIP_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </label>
         <button className="btn" onClick={() => {
@@ -735,19 +734,19 @@ function TripScreen(props: {
   const [name, setName] = useState('');
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
-  const [kind, setKind] = useState<'leisure' | 'business'>('leisure');
+  const [kind, setKind] = useState<TripType>('leisure');
   const [showExisting, setShowExisting] = useState(false);
   if (!t) return <main><section className="card"><p>This trip is gone.</p><button className="btn back-btn" onClick={props.onBack}>Back</button></section></main>;
   const sorted = [...props.receipts].sort((a, b) => a.date.localeCompare(b.date));
   const totals = totalsByCurrency(sorted);
   const others = props.allReceipts.filter((r) => r.tripId !== t.id);
-  const openEdit = () => { setName(t.name); setStart(t.startDate); setEnd(t.endDate); setKind(t.kind); setEditing(true); };
+  const openEdit = () => { setName(t.name); setStart(t.startDate); setEnd(t.endDate); setKind(normalizeTripType(t.kind)); setEditing(true); };
   return (
     <main>
       <section className="card">
         <button className="btn ghost small back-btn" onClick={props.onBack}>← Trips</button>
         <h2>{t.name}</h2>
-        <p className="hint">{t.startDate} → {t.endDate} · {t.kind === 'business' ? 'Business' : 'Leisure'} · {sorted.length} receipt{sorted.length === 1 ? '' : 's'}</p>
+        <p className="hint">{t.startDate} → {t.endDate} · {tripTypeLabel(t.kind)} · {sorted.length} receipt{sorted.length === 1 ? '' : 's'}</p>
         {totals.map(([c, v]) => <p key={c} className="total">{fmtMoney(v, c)}</p>)}
 
         <h3 className="trip-subhead">Add a receipt to this trip</h3>
@@ -803,10 +802,9 @@ function TripScreen(props: {
               <label>First day<input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label>
               <label>Last day<input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
             </div>
-            <label>Kind
-              <select value={kind} onChange={(e) => setKind(e.target.value as 'leisure' | 'business')}>
-                <option value="leisure">Leisure</option>
-                <option value="business">Business</option>
+            <label>Trip Type
+              <select value={kind} onChange={(e) => setKind(e.target.value as TripType)}>
+                {TRIP_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </label>
             <div className="row">
