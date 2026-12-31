@@ -455,13 +455,28 @@ export default function App() {
   );
 }
 
-// Footer sections start collapsed (clean, short page); tap the title or
-// arrow to open one, tap again to collapse it.
-function CollapsibleCard({ title, children }: { title: string; children: ReactNode }) {
-  const [collapsed, setCollapsed] = useState(true);
+// Collapsible sections keep the page clean and short; tap the title or
+// arrow to open one, tap again to collapse it. Footer sections start
+// collapsed; a caller can start one open, control it, or put content
+// (e.g. a Back button) above the header so it stays visible either way.
+function CollapsibleCard({ title, children, defaultCollapsed = true, collapsed: controlledCollapsed, onCollapsedChange, before }: {
+  title: string; children: ReactNode;
+  defaultCollapsed?: boolean;
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
+  before?: ReactNode;
+}) {
+  const [internalCollapsed, setInternalCollapsed] = useState(defaultCollapsed);
+  const collapsed = controlledCollapsed ?? internalCollapsed;
+  const toggle = () => {
+    const next = !collapsed;
+    setInternalCollapsed(next);
+    onCollapsedChange?.(next);
+  };
   return (
     <section className="card">
-      <button type="button" className="section-head" onClick={() => setCollapsed((c) => !c)} aria-expanded={!collapsed}>
+      {before}
+      <button type="button" className="section-head" onClick={toggle} aria-expanded={!collapsed}>
         <span className="section-title">{title}</span>
         <span className="section-arrow" aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
       </button>
@@ -642,13 +657,20 @@ function TripsScreen(props: {
   const [start, setStart] = useState(todayIso());
   const [end, setEnd] = useState(todayIso());
   const [kind, setKind] = useState<'leisure' | 'business'>('leisure');
+  // Keep this screen short: the trips list can fold away, and the New trip
+  // form starts folded — tap its title to open it.
+  const [tripsCollapsed, setTripsCollapsed] = useState(false);
+  const [newTripCollapsed, setNewTripCollapsed] = useState(true);
   return (
     <main>
-      <section className="card">
-        <button className="btn ghost small" onClick={props.onBack}>← Back</button>
-        <h2>Trips</h2>
+      <CollapsibleCard
+        title={`Trips (${props.data.trips.length})`}
+        collapsed={tripsCollapsed}
+        onCollapsedChange={setTripsCollapsed}
+        before={<button className="btn ghost small" onClick={props.onBack}>← Back</button>}
+      >
         <p className="hint">Tap a trip to add receipts, edit it, or delete it.</p>
-        {props.data.trips.length === 0 && <p>No trips yet. Create one below — receipts with dates inside the trip land in it by themselves.</p>}
+        {props.data.trips.length === 0 && <p>No trips yet. Open New trip below to create one — receipts with dates inside the trip land in it by themselves.</p>}
         {props.data.trips.map((t) => {
           const rs = props.data.receipts.filter((r) => r.tripId === t.id);
           const totals = totalsByCurrency(rs);
@@ -659,9 +681,8 @@ function TripsScreen(props: {
             </button>
           );
         })}
-      </section>
-      <section className="card">
-        <h2>New trip</h2>
+      </CollapsibleCard>
+      <CollapsibleCard title="New trip" collapsed={newTripCollapsed} onCollapsedChange={setNewTripCollapsed}>
         <label>Trip name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Hawaii with family" /></label>
         <div className="row">
           <label>First day<input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label>
@@ -677,8 +698,11 @@ function TripsScreen(props: {
           if (!name.trim()) return;
           props.onCreate({ id: newId(), name: name.trim(), startDate: start, endDate: end, kind, createdAt: Date.now() });
           setName('');
+          // Fold the form away and show the list with the new trip in it.
+          setNewTripCollapsed(true);
+          setTripsCollapsed(false);
         }}>Create trip</button>
-      </section>
+      </CollapsibleCard>
     </main>
   );
 }
