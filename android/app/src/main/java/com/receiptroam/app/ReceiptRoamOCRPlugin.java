@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
+import android.util.Log;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -59,10 +60,18 @@ import java.util.regex.Pattern;
  * page as base64 JPEG; JS falls back to the plain camera if the
  * scanner is unavailable on the device.
  */
-@CapacitorPlugin(name = "ReceiptRoamOCR")
+// v10 ROOT CAUSE (Clare, Dec 30, 2026): Capacitor Bridge.onActivityResult
+// only routes a result to a plugin whose @CapacitorPlugin annotation
+// DECLARES the request code (getPluginWithRequestCode). v8/v9 launched
+// the ML Kit scanner with a custom code but never declared it, so the
+// scanner result was silently dropped and handleOnActivityResult was
+// NEVER called — freeze on "Opening scanner…" until timeout. ML Kit
+// gives an IntentSender (not an Intent), so the legacy requestCodes
+// declaration is the correct official Capacitor path here.
+@CapacitorPlugin(name = "ReceiptRoamOCR", requestCodes = {ReceiptRoamOCRPlugin.SCAN_REQUEST})
 public class ReceiptRoamOCRPlugin extends Plugin {
 
-    private static final int SCAN_REQUEST = 0x5252; // "RR"
+    static final int SCAN_REQUEST = 0x5252; // "RR"
     private static final long SCAN_TIMEOUT_MS = 180_000;
     private static final long OCR_PASS_TIMEOUT_MS = 8_000;
     private static final int MAX_IMAGE_DIM = 2000;
@@ -140,7 +149,14 @@ public class ReceiptRoamOCRPlugin extends Plugin {
     @Override
     protected void handleOnActivityResult(int requestCode, int resultCode, Intent data) {
         super.handleOnActivityResult(requestCode, resultCode, data);
+        Log.d("ReceiptRoam", "scan activity result rc=" + requestCode
+                + " result=" + resultCode);
         if (requestCode != SCAN_REQUEST) return;
+        // Tell JS immediately: switch label to "Reading receipt…" and
+        // start the short post-return watchdog (never stuck >15s).
+        JSObject stage = new JSObject();
+        stage.put("stage", "returned");
+        notifyListeners("scanStage", stage);
         PluginCall call = takePendingScanCall();
         if (call == null) return;
         if (resultCode != Activity.RESULT_OK || data == null) {
@@ -158,7 +174,8 @@ public class ReceiptRoamOCRPlugin extends Plugin {
             }
             uri = result.getPages().get(0).getImageUri();
         } catch (Exception e) {
-            call.reject("scanner_unavailable");
+            Log.e("ReceiptRoam", "scan result parse failed", e);
+            call.reject("scanner_error");
             return;
         }
         // Read + downscale + recompress OFF the main thread: a full-size
@@ -180,7 +197,8 @@ public class ReceiptRoamOCRPlugin extends Plugin {
                         Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
                 call.resolve(ret);
             } catch (Exception e) {
-                call.reject("scanner_unavailable");
+                Log.e("ReceiptRoam", "scan image read failed", e);
+                call.reject("scanner_error");
             }
         }, "receiptroam-scan-read").start();
     }
