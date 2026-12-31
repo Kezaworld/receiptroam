@@ -364,3 +364,36 @@ a { color: var(--teal); font-weight: 600; }
 .assign-btn { flex: none; margin-bottom: 0; }
 
 .show-all-btn { width: 100%; margin-top: 10px; }
+
+/* v24: Delete receipt confirmation popup — simple, clean, big Yes/No. */
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 47, 58, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 50;
+}
+
+.confirm-dialog {
+  background: #fff;
+  border-radius: 16px;
+  padding: 22px;
+  width: 100%;
+  max-width: 360px;
+  box-shadow: 0 12px 32px rgba(8, 47, 58, 0.25);
+}
+
+.confirm-question {
+  margin: 0 0 18px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--teal);
+  text-align: center;
+  line-height: 1.35;
+}
+
+.confirm-actions { margin: 0; }
+.confirm-actions .btn { padding: 15px 18px; font-size: 17px; }

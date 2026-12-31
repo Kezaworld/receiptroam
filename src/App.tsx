@@ -620,6 +620,9 @@ function ReceiptScreen(props: {
 }) {
   const r = props.receipt;
   const [photo, setPhoto] = useState<string | null>(null);
+  // v24 (Clare, Dec 31, 2026): safety net — Delete asks Yes/No first,
+  // so a receipt is never deleted by accident.
+  const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => {
     if (r?.imagePath) void loadPhoto(r.imagePath).then(setPhoto);
   }, [r?.imagePath]);
@@ -648,9 +651,34 @@ function ReceiptScreen(props: {
         <div className="row">
           <button className="btn" onClick={() => void shareReceiptPhoto(r).then((ok) => { if (!ok) props.flash('No photo to download for this receipt.'); })}>Download</button>
           <button className="btn ghost" onClick={() => void printReceipt(r).then((ok) => { if (!ok) props.flash('No photo to print for this receipt.'); })}>Print</button>
-          <button className="btn danger" onClick={() => props.onDelete(r)}>Delete</button>
+          <button className="btn danger" onClick={() => setConfirmDelete(true)}>Delete</button>
         </div>
       </section>
+      {confirmDelete && (
+        <div className="confirm-overlay" role="presentation" onClick={() => setConfirmDelete(false)}>
+          <div
+            className="confirm-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Are you sure you want to delete this?"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="confirm-question">Are you sure you want to delete this?</p>
+            <div className="row confirm-actions">
+              <button className="btn ghost" onClick={() => setConfirmDelete(false)}>No</button>
+              <button
+                className="btn danger"
+                onClick={() => {
+                  setConfirmDelete(false);
+                  props.onDelete(r);
+                }}
+              >
+                Yes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
