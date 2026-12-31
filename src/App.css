@@ -299,3 +299,12 @@ a { color: var(--teal); font-weight: 600; }
 .center { text-align: center; margin-top: 80px; }
 
 .foot { margin-top: 8px; }
+
+/* Collapsed raw OCR text on the review screen (debug screenshots). */
+.scan-read { margin: 8px 0; }
+.scan-read summary { cursor: pointer; color: #7a7a7a; font-size: 14px; }
+.scan-read pre {
+  white-space: pre-wrap; word-break: break-word; font-size: 12px;
+  background: #f6f6f6; border-radius: 8px; padding: 10px; margin: 8px 0 0;
+  max-height: 300px; overflow-y: auto;
+}
