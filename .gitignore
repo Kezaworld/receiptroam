@@ -29,3 +29,7 @@ AuthKey_*.p8
 # OS / editor
 .DS_Store
 Thumbs.db
+*.jks
+*upload*.p12
+*upload*.keystore
+keystore.properties
