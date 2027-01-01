@@ -26,12 +26,29 @@ android {
             keyPassword 'receiptroam-preview'
             storeType 'PKCS12'
         }
+        // Play upload signing — Codemagic android_signing provides
+        // CM_KEYSTORE_PATH / CM_KEYSTORE_PASSWORD / CM_KEY_ALIAS /
+        // CM_KEY_PASSWORD. No secrets in repo. Absent env = unsigned
+        // local release (never submit unsigned).
+        release {
+            def ksPath = System.getenv("CM_KEYSTORE_PATH")
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv("CM_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("CM_KEY_ALIAS")
+                keyPassword System.getenv("CM_KEY_PASSWORD")
+                storeType 'PKCS12'
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.preview
         }
         release {
+            if (System.getenv("CM_KEYSTORE_PATH")) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
