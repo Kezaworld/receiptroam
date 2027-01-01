@@ -286,11 +286,17 @@ workflows:
       - android/app/build/outputs/apk/debug/*.apk
 
   android-release-aab:
-    name: ReceiptRoam Android release AAB (unsigned, do not submit yet)
+    name: ReceiptRoam Android release AAB (signed upload key, do not publish without Clare approval)
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
       java: 21
+      # Upload keystore uploaded in Codemagic UI (Team settings >
+      # Code signing identities > Android keystores) with reference
+      # name exactly 'receiptroam_upload'. Codemagic injects CM_KEYSTORE_PATH etc.
+      # Keystore + passwords are NEVER in this repo.
+      android_signing:
+        - receiptroam_upload
     scripts:
       - name: Install dependencies
         script: |
@@ -300,8 +306,18 @@ workflows:
           npm run build
           npx cap sync android
           ! grep -rq "VITE_RECEIPTROAM_PREVIEW=1" dist || (echo "PREVIEW FLAG IN RELEASE" && exit 1)
-      - name: Build release AAB
+      - name: Verify upload signing is present (fail fast)
+        script: |
+          test -n "$CM_KEYSTORE_PATH" && test -f "$CM_KEYSTORE_PATH" || (echo "ERROR: upload keystore not injected - add it in Codemagic Code signing identities" && exit 1)
+          test -n "$CM_KEY_ALIAS" || (echo "ERROR: CM_KEY_ALIAS missing" && exit 1)
+      - name: Build signed release AAB
         script: |
           cd android && ./gradlew bundleRelease
+      - name: Verify AAB is signed (jarsigner)
+        script: |
+          AAB=$(ls android/app/build/outputs/bundle/release/*.aab | head -1)
+          jarsigner -verify "$AAB" | head -5
+          unzip -l "$AAB" | grep -E 'META-INF/.*\.(RSA|SF)' || (echo "ERROR: AAB appears unsigned" && exit 1)
+          echo "Signed AAB verified: $AAB"
     artifacts:
       - android/app/build/outputs/bundle/release/*.aab
